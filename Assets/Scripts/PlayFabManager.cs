@@ -13,7 +13,17 @@ public class PlayFabManager : MonoBehaviour
     [SerializeField] private bool autoLoginOnStart = true;
     [SerializeField] private string equippedUserDataKey = "EquippedCosmetics";
 
-    [Header("Default / Starter Cosmetics")]
+    [Header("409 Conflict Recovery")]
+    [Tooltip("Optional custom ID override. Leave empty to use device ID.")]
+    [SerializeField] private string customIdOverride = "";
+    [Tooltip("If true and a 409 conflict occurs, retries with a unique suffix so testing does not get blocked.")]
+    [SerializeField] private bool fallbackToUniqueIdOnConflict = true;
+
+    [Header("Photon Auth Link")]
+    [SerializeField] private PhotonRoomManager photonRoomManager;
+    [SerializeField] private bool connectPhotonAfterToken = true;
+
+    [Header("Default Cosmetics")]
     [SerializeField] private string[] defaultEquippedCosmetics;
 
     public event Action<IReadOnlyList<string>> OnEquippedCosmeticsChanged;
@@ -21,7 +31,12 @@ public class PlayFabManager : MonoBehaviour
     private readonly List<string> currentEquippedIds = new List<string>();
     public IReadOnlyList<string> CurrentEquippedIds => currentEquippedIds;
     public string PlayFabId { get; private set; }
+    public string PhotonToken { get; private set; }
     public bool IsLoggedIn { get; private set; }
+
+    private string activeCustomId;
+    private bool retriedWithoutCreateAccount;
+    private bool retriedWithUniqueId;
 
     private void Awake()
     {
@@ -32,12 +47,16 @@ public class PlayFabManager : MonoBehaviour
         }
         Instance = this;
 
+        if (photonRoomManager == null)
+            photonRoomManager = FindObjectOfType<PhotonRoomManager>();
+
         if (defaultEquippedCosmetics != null)
         {
             for (int i = 0; i < defaultEquippedCosmetics.Length; i++)
             {
-                if (!string.IsNullOrWhiteSpace(defaultEquippedCosmetics[i]) && !currentEquippedIds.Contains(defaultEquippedCosmetics[i]))
-                    currentEquippedIds.Add(defaultEquippedCosmetics[i].Trim());
+                string id = defaultEquippedCosmetics[i]?.Trim();
+                if (!string.IsNullOrEmpty(id) && !currentEquippedIds.Contains(id))
+                    currentEquippedIds.Add(id);
             }
         }
     }
@@ -55,25 +74,83 @@ public class PlayFabManager : MonoBehaviour
     {
         if (string.IsNullOrEmpty(PlayFabSettings.staticSettings.TitleId))
         {
-            Debug.LogWarning("PlayFab TitleId is not set. Skipping PlayFab login.");
+            Debug.LogWarning("PlayFab TitleId is not set.");
             OnEquippedCosmeticsChanged?.Invoke(currentEquippedIds);
             return;
         }
 
+        retriedWithoutCreateAccount = false;
+        retriedWithUniqueId = false;
+
+        activeCustomId = !string.IsNullOrWhiteSpace(customIdOverride)
+            ? customIdOverride.Trim()
+            : SystemInfo.deviceUniqueIdentifier;
+
+        SendLoginRequest(activeCustomId, createAccount: true);
+    }
+
+    private void SendLoginRequest(string customId, bool createAccount)
+    {
         var request = new LoginWithCustomIDRequest
         {
-            CustomId = SystemInfo.deviceUniqueIdentifier,
-            CreateAccount = true
+            CustomId = customId,
+            CreateAccount = createAccount
         };
 
-        PlayFabClientAPI.LoginWithCustomID(request, OnLoginSuccess, OnPlayFabError);
+        PlayFabClientAPI.LoginWithCustomID(request, OnLoginSuccess, OnLoginError);
+    }
+
+    private void OnLoginError(PlayFabError error)
+    {
+        bool isConflict = error.HttpCode == 409 || error.Error == PlayFabErrorCode.AccountAlreadyLinked;
+
+        if (isConflict && !retriedWithoutCreateAccount)
+        {
+            retriedWithoutCreateAccount = true;
+            SendLoginRequest(activeCustomId, createAccount: false);
+            return;
+        }
+
+        if (isConflict && fallbackToUniqueIdOnConflict && !retriedWithUniqueId)
+        {
+            retriedWithUniqueId = true;
+            activeCustomId = $"{activeCustomId}_{Guid.NewGuid().ToString("N").Substring(0, 8)}";
+            SendLoginRequest(activeCustomId, createAccount: true);
+            return;
+        }
+
+        OnPlayFabError(error);
     }
 
     private void OnLoginSuccess(LoginResult result)
     {
         PlayFabId = result.PlayFabId;
         IsLoggedIn = true;
+
         LoadEquippedCosmetics();
+        RequestPhotonAuthenticationToken();
+    }
+
+    public void RequestPhotonAuthenticationToken()
+    {
+        if (!IsLoggedIn) return;
+
+        var request = new GetPhotonAuthenticationTokenRequest
+        {
+            PhotonApplicationId = Photon.Pun.PhotonNetwork.PhotonServerSettings?.AppSettings?.AppIdRealtime
+        };
+
+        PlayFabClientAPI.GetPhotonAuthenticationToken(request, OnPhotonTokenSuccess, OnPlayFabError);
+    }
+
+    private void OnPhotonTokenSuccess(GetPhotonAuthenticationTokenResult result)
+    {
+        PhotonToken = result.PhotonCustomAuthenticationToken;
+
+        if (photonRoomManager != null)
+        {
+            photonRoomManager.AuthenticateWithPlayFab(PlayFabId, PhotonToken, connectPhotonAfterToken);
+        }
     }
 
     public void LoadEquippedCosmetics()
@@ -110,10 +187,11 @@ public class PlayFabManager : MonoBehaviour
         }
         else if (defaultEquippedCosmetics != null)
         {
-            foreach (string id in defaultEquippedCosmetics)
+            foreach (string raw in defaultEquippedCosmetics)
             {
-                if (!string.IsNullOrWhiteSpace(id) && !currentEquippedIds.Contains(id.Trim()))
-                    currentEquippedIds.Add(id.Trim());
+                string trimmed = raw?.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && !currentEquippedIds.Contains(trimmed))
+                    currentEquippedIds.Add(trimmed);
             }
         }
 

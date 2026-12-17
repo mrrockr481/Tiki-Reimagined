@@ -48,6 +48,7 @@ MonoBehaviour:
   - RPC_ApplySkin
   - RPC_ApplySwap
   - RPC_SetAnimatorController
+  - RPC_LaunchPrivateParty
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 0

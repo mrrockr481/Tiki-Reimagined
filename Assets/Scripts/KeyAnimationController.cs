@@ -7,23 +7,21 @@ public class KeyAnimationController : MonoBehaviourPun
 {
     public enum PressMode
     {
-        PressOnce,   // Swaps to the controller when tapped; stays until another key is pressed or released
-        HoldToSwap   // Swaps while holding the key; reverts to Default Controller when released
+        PressOnce,
+        HoldToSwap
     }
 
     [Serializable]
     public struct ControllerSwapEntry
     {
         public string label;
-        [Tooltip("Type a key name like: e, f, r, space, left shift, right shift, 1, alpha1, enter, tab")]
         public string keyText;
-        [Tooltip("Optional: override the main Animator for this swap. Leave empty to use Default Animator.")]
         public Animator animatorOverride;
-        [Tooltip("Drag the Animator Controller asset to assign when this key is pressed/held")]
         public RuntimeAnimatorController controllerToAssign;
-        [Tooltip("Optional state name to play on that controller right after swapping")]
         public string stateToPlay;
         public PressMode pressMode;
+        [Tooltip("If checked while holding, restarts the state from the beginning whenever it finishes instead of freezing on the last frame.")]
+        public bool loopWhileHeld;
     }
 
     [Header("Default Animator & Controller")]
@@ -43,20 +41,22 @@ public class KeyAnimationController : MonoBehaviourPun
         if (defaultAnimator == null)
             defaultAnimator = GetComponentInChildren<Animator>();
 
-        ApplySwapLocal(-1, defaultStateName);
+        ApplySwapLocal(-1, defaultStateName, forceRestart: true);
     }
 
     private void Update()
     {
         if (!photonView.IsMine) return;
+
         if (swaps == null || swaps.Length == 0)
         {
-            SetActiveSwapIndex(-1, defaultStateName);
+            SetActiveSwapIndex(-1, defaultStateName, forceRestart: false);
             return;
         }
 
         int matchedIndex = -1;
         string matchedState = defaultStateName;
+        bool shouldLoopHeld = false;
 
         // 1. Check held keys first
         for (int i = 0; i < swaps.Length; i++)
@@ -69,6 +69,7 @@ public class KeyAnimationController : MonoBehaviourPun
             {
                 matchedIndex = i;
                 matchedState = entry.stateToPlay ?? "";
+                shouldLoopHeld = entry.loopWhileHeld;
                 break;
             }
         }
@@ -91,17 +92,43 @@ public class KeyAnimationController : MonoBehaviourPun
             }
         }
 
-        // If no key is currently being clicked or held, revert to default controller
+        // Revert to default controller when no swap key is active/held
         if (matchedIndex == -1 && !AnyKeyHeld())
         {
-            SetActiveSwapIndex(-1, defaultStateName);
+            SetActiveSwapIndex(-1, defaultStateName, forceRestart: false);
             return;
         }
 
         if (matchedIndex != -1)
         {
-            SetActiveSwapIndex(matchedIndex, matchedState);
+            if (matchedIndex == activeSwapIndex && shouldLoopHeld && swaps[matchedIndex].pressMode == PressMode.HoldToSwap)
+            {
+                CheckAndLoopCurrentState(matchedIndex, matchedState);
+            }
+            else
+            {
+                SetActiveSwapIndex(matchedIndex, matchedState, forceRestart: true);
+            }
         }
+    }
+
+    private void CheckAndLoopCurrentState(int swapIndex, string stateToPlay)
+    {
+        Animator targetAnim = GetTargetAnimator(swapIndex);
+        if (targetAnim == null || targetAnim.runtimeAnimatorController == null) return;
+
+        AnimatorStateInfo info = targetAnim.GetCurrentAnimatorStateInfo(0);
+        if (info.normalizedTime >= 0.99f && !targetAnim.IsInTransition(0))
+        {
+            ApplySwapLocal(swapIndex, stateToPlay, forceRestart: true);
+        }
+    }
+
+    private Animator GetTargetAnimator(int swapIndex)
+    {
+        if (swapIndex >= 0 && swaps != null && swapIndex < swaps.Length && swaps[swapIndex].animatorOverride != null)
+            return swaps[swapIndex].animatorOverride;
+        return defaultAnimator;
     }
 
     private bool AnyKeyHeld()
@@ -115,30 +142,26 @@ public class KeyAnimationController : MonoBehaviourPun
         return false;
     }
 
-    private void SetActiveSwapIndex(int newIndex, string stateToPlay)
+    private void SetActiveSwapIndex(int newIndex, string stateToPlay, bool forceRestart)
     {
-        if (newIndex == activeSwapIndex) return;
+        if (newIndex == activeSwapIndex && !forceRestart) return;
         activeSwapIndex = newIndex;
 
         string safeState = stateToPlay ?? "";
         if (CanSendPunRpc)
-        {
-            photonView.RPC(nameof(RPC_ApplySwap), RpcTarget.AllBuffered, newIndex, safeState);
-        }
+            photonView.RPC(nameof(RPC_ApplySwap), RpcTarget.AllBuffered, newIndex, safeState, forceRestart);
         else
-        {
-            RPC_ApplySwap(newIndex, safeState);
-        }
+            RPC_ApplySwap(newIndex, safeState, forceRestart);
     }
 
     [PunRPC]
-    private void RPC_ApplySwap(int swapIndex, string stateToPlay)
+    private void RPC_ApplySwap(int swapIndex, string stateToPlay, bool forceRestart)
     {
         activeSwapIndex = swapIndex;
-        ApplySwapLocal(swapIndex, stateToPlay);
+        ApplySwapLocal(swapIndex, stateToPlay, forceRestart);
     }
 
-    private void ApplySwapLocal(int swapIndex, string stateToPlay)
+    private void ApplySwapLocal(int swapIndex, string stateToPlay, bool forceRestart)
     {
         Animator targetAnim = defaultAnimator;
         RuntimeAnimatorController controllerToUse = defaultController;
@@ -154,9 +177,11 @@ public class KeyAnimationController : MonoBehaviourPun
 
         if (targetAnim == null) return;
 
+        bool controllerChanged = false;
         if (controllerToUse != null && targetAnim.runtimeAnimatorController != controllerToUse)
         {
             targetAnim.runtimeAnimatorController = controllerToUse;
+            controllerChanged = true;
         }
 
         if (!string.IsNullOrEmpty(stateToPlay))
@@ -164,10 +189,13 @@ public class KeyAnimationController : MonoBehaviourPun
             int stateHash = Animator.StringToHash(stateToPlay);
             if (targetAnim.HasState(0, stateHash))
             {
-                if (crossFadeDuration > 0f)
-                    targetAnim.CrossFade(stateHash, crossFadeDuration, 0);
-                else
-                    targetAnim.Play(stateHash, 0, 0f);
+                if (forceRestart || controllerChanged)
+                {
+                    if (crossFadeDuration > 0f && !controllerChanged)
+                        targetAnim.CrossFade(stateHash, crossFadeDuration, 0, 0f);
+                    else
+                        targetAnim.Play(stateHash, 0, 0f);
+                }
             }
         }
     }
