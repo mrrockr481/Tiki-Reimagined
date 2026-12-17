@@ -13,10 +13,10 @@ MonoBehaviour:
   m_Name: PhotonServerSettings
   m_EditorClassIdentifier: 
   AppSettings:
-    AppIdRealtime: 
+    AppIdRealtime: 31f4c0d3-a1c1-4ac8-83d9-1e4dee907ee9
     AppIdFusion: 
     AppIdChat: 
-    AppIdVoice: 
+    AppIdVoice: c1e46da0-61ed-4aa0-9ca1-e77098fd2f7c
     AppIdVideo: 
     AppVersion: 
     UseNameServer: 1
@@ -40,6 +40,10 @@ MonoBehaviour:
   - HeresWhy
   - ClickRpc
   - DestroyRpc
+  - DestroySpaceship
+  - Fire
+  - RespawnSpaceship
+  - RPC_SwitchAnimator
   DisableAutoOpenWizard: 1
-  ShowSettings: 0
+  ShowSettings: 1
   DevRegionSetOnce: 0
