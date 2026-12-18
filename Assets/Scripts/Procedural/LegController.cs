@@ -1,115 +1,124 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 
+[DisallowMultipleComponent]
 public class LegController : MonoBehaviour
 {
-    [SerializeField] private Transform bodyTransform;
-    [SerializeField] private Leg[] legs;
+    [Header("Legs List")]
+    [Tooltip("Assign all Leg components here. Auto-populated from children if left empty.")]
+    [SerializeField] private List<Leg> legs = new List<Leg>();
 
-    private float maxTipWait = 0.7f;
+    [Header("Ideal Foot Offset Around Body")]
+    [Tooltip("Local horizontal offsets per leg. If empty or zero, legs arrange evenly around defaultOutwardRadius.")]
+    [SerializeField] private List<Vector3> localFootOffsets = new List<Vector3>();
+    [SerializeField] private float defaultOutwardRadius = 1.4f;
+    [SerializeField] private float lookAheadMultiplier = 0.35f;
 
-    private bool readySwitchOrder = false;
-    private bool stepOrder = true;
-    private float bodyHeightBase = 1.3f;
+    [Header("Body Floor Alignment")]
+    [Tooltip("Optional body/rig transform to keep aligned above average leg floor height.")]
+    [SerializeField] private Transform bodyRig;
+    [SerializeField] private bool alignBodyToAverageFloor = false;
+    [SerializeField] private float bodyHeightAboveFloor = 0.6f;
+    [SerializeField] private float bodyHeightSmoothSpeed = 10f;
 
-    private Vector3 bodyPos;
-    private Vector3 bodyUp;
-    private Vector3 bodyForward;
-    private Vector3 bodyRight;
-    private Quaternion bodyRotation;
+    [Header("Stepping Coordination")]
+    [Tooltip("Max legs allowed to step at the same time.")]
+    [Min(1)]
+    [SerializeField] private int maxSimultaneousSteppingLegs = 2;
 
-    private float PosAdjustRatio = 0.1f;
-    private float RotAdjustRatio = 0.2f;
+    [SerializeField] private NavMeshAgent navMeshAgent;
+    [SerializeField] private Rigidbody bodyRigidbody;
 
-    private void Start()
+    private void Reset()
     {
-        // Start coroutine to adjust body transform
-        StartCoroutine(AdjustBodyTransform());
+        RefreshLegList();
+        if (navMeshAgent == null)
+            navMeshAgent = GetComponent<NavMeshAgent>();
+        if (bodyRigidbody == null)
+            bodyRigidbody = GetComponent<Rigidbody>();
     }
 
-    private void Update()
+    private void Awake()
     {
-        if (legs.Length < 2) return;
+        if (legs == null || legs.Count == 0)
+            RefreshLegList();
 
-        // If tip is not in current order but it's too far from target position, Switch the order
-        for (int i = 0; i < legs.Length; i++)
+        if (navMeshAgent == null)
+            navMeshAgent = GetComponent<NavMeshAgent>();
+
+        if (bodyRigidbody == null)
+            bodyRigidbody = GetComponent<Rigidbody>();
+
+        if (bodyRigidbody != null)
         {
-            if (legs[i].TipDistance > maxTipWait)
-            {
-                stepOrder = i % 2 == 0;
-                break;
-            }
-        }
-
-        // Ordering steps
-        foreach (Leg leg in legs)
-        {
-            leg.Movable = stepOrder;
-            stepOrder = !stepOrder;
-        }
-
-        int index = stepOrder ? 0 : 1;
-
-        // If the opposite foot step completes, switch the order to make a new step
-        if (readySwitchOrder && !legs[index].Animating)
-        {
-            stepOrder = !stepOrder;
-            readySwitchOrder = false;
-        }
-
-        if (!readySwitchOrder && legs[index].Animating)
-        {
-            readySwitchOrder = true;
+            bodyRigidbody.isKinematic = true;
+            bodyRigidbody.useGravity = false;
         }
     }
 
-    private IEnumerator AdjustBodyTransform()
+    [ContextMenu("Refresh Leg List From Children")]
+    public void RefreshLegList()
     {
-        while (true)
+        legs = new List<Leg>(GetComponentsInChildren<Leg>(true));
+    }
+
+    private void LateUpdate()
+    {
+        if (legs == null || legs.Count == 0)
+            return;
+
+        int currentlyStepping = 0;
+        for (int i = 0; i < legs.Count; i++)
         {
-            Vector3 tipCenter = Vector3.zero;
-            bodyUp = Vector3.zero;
+            if (legs[i] != null && legs[i].IsStepping)
+                currentlyStepping++;
+        }
 
-            // Collect leg information to calculate body transform
-            foreach (Leg leg in legs)
-            {
-                tipCenter += leg.TipPos;
-                bodyUp += leg.TipUpDir + leg.RaycastTipNormal;
-            }
+        Vector3 velocityEstimate = Vector3.zero;
+        if (navMeshAgent != null && navMeshAgent.isOnNavMesh)
+            velocityEstimate = navMeshAgent.velocity;
+        else if (bodyRigidbody != null && !bodyRigidbody.isKinematic)
+            velocityEstimate = bodyRigidbody.velocity;
 
-            RaycastHit hit;
-            if (Physics.Raycast(bodyTransform.position, bodyTransform.up * -1, out hit, 10.0f))
-            {
-                bodyUp += hit.normal;
-            }
+        float avgFloorY = 0f;
+        int validFloorSamples = 0;
 
-            tipCenter /= legs.Length;
-            bodyUp.Normalize();
+        for (int i = 0; i < legs.Count; i++)
+        {
+            Leg leg = legs[i];
+            if (leg == null) continue;
 
-            // Interpolate postition from old to new
-            bodyPos = tipCenter + bodyUp * bodyHeightBase;
-            bodyTransform.position = Vector3.Lerp(bodyTransform.position, bodyPos, PosAdjustRatio);
+            Vector3 localOffset = GetLocalOffsetForLeg(i, legs.Count);
+            Vector3 idealAnchor = transform.TransformPoint(localOffset) + velocityEstimate * lookAheadMultiplier;
 
-            // Calculate new body axis
-            bodyRight = Vector3.Cross(bodyUp, bodyTransform.forward);
-            bodyForward = Vector3.Cross(bodyRight, bodyUp);
+            bool canStep = !leg.IsStepping && currentlyStepping < Mathf.Max(1, maxSimultaneousSteppingLegs);
+            leg.TickLeg(idealAnchor, canStep);
 
-            // Interpolate rotation from old to new
-            bodyRotation = Quaternion.LookRotation(bodyForward, bodyUp);
-            bodyTransform.rotation = Quaternion.Slerp(bodyTransform.rotation, bodyRotation, RotAdjustRatio);
+            if (leg.IsStepping)
+                currentlyStepping++;
 
-            yield return new WaitForFixedUpdate();
+            avgFloorY += leg.CurrentFootWorldPos.y;
+            validFloorSamples++;
+        }
+
+        if (alignBodyToAverageFloor && bodyRig != null && validFloorSamples > 0)
+        {
+            float targetY = (avgFloorY / validFloorSamples) + bodyHeightAboveFloor;
+            Vector3 rigPos = bodyRig.position;
+            rigPos.y = Mathf.Lerp(rigPos.y, targetY, 1f - Mathf.Exp(-Mathf.Max(1f, bodyHeightSmoothSpeed) * Time.deltaTime));
+            bodyRig.position = rigPos;
         }
     }
 
-    private void OnDrawGizmos()
+    private Vector3 GetLocalOffsetForLeg(int index, int totalCount)
     {
-        Gizmos.color = Color.red;
-        Gizmos.DrawLine(bodyPos, bodyPos + bodyRight);
-        Gizmos.color = Color.green;
-        Gizmos.DrawLine(bodyPos, bodyPos + bodyUp);
-        Gizmos.color = Color.blue;
-        Gizmos.DrawLine(bodyPos, bodyPos + bodyForward);
+        if (localFootOffsets != null && index < localFootOffsets.Count && localFootOffsets[index].sqrMagnitude > 0.001f)
+        {
+            return localFootOffsets[index];
+        }
+
+        float angle = (index / (float)Mathf.Max(1, totalCount)) * Mathf.PI * 2f;
+        return new Vector3(Mathf.Cos(angle) * defaultOutwardRadius, 0f, Mathf.Sin(angle) * defaultOutwardRadius);
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -13,14 +14,16 @@ public class VoiceAudioSettingsUI : MonoBehaviour
         Headphones = 1
     }
 
-    private const string SystemDefaultMicLabel = "System Default Mic";
-    private const string DefaultHeadphonesLabel = "Default Headphones";
+    public const string SystemDefaultMicLabel = "System Default Mic";
+    public const string DefaultHeadphonesLabel = "Default Headphones";
 
-    private const string PrefModeKey = "VoiceUI_AudioTargetMode";
-    private const string PrefMicEnabledKey = "VoiceUI_MicrophoneEnabled";
-    private const string PrefHeadphonesEnabledKey = "VoiceUI_DefaultHeadphonesEnabled";
-    private const string PrefMicKey = "VoiceUI_SelectedMicDevice";
-    private const string PrefHeadphonesKey = "VoiceUI_SelectedHeadphonesDevice";
+    public const string PrefModeKey = "VoiceUI_AudioTargetMode";
+    public const string PrefMicEnabledKey = "VoiceUI_MicrophoneEnabled";
+    public const string PrefHeadphonesEnabledKey = "VoiceUI_DefaultHeadphonesEnabled";
+    public const string PrefMicKey = "VoiceUI_SelectedMicDevice";
+    public const string PrefHeadphonesKey = "VoiceUI_SelectedHeadphonesDevice";
+
+    public static event Action<string, bool> OnMicrophoneSelectionChanged;
 
     [Header("Enable Switches (Mic & Default Headphones)")]
     [SerializeField] private bool microphoneEnabled = true;
@@ -46,7 +49,11 @@ public class VoiceAudioSettingsUI : MonoBehaviour
     [Tooltip("Font size points removed per character past Shrink After Char Count.")]
     [SerializeField] private float shrinkStepPerChar = 1.1f;
 
-    [Header("Photon Voice & Audio Output")]
+    [Header("Connected Voice & Audio Components")]
+    [Tooltip("Optional: drag VoiceChatManager here. Auto-found if left empty.")]
+    [SerializeField] private VoiceChatManager voiceChatManager;
+    [Tooltip("Optional: drag MicLevelDotsTMP here. Auto-found if left empty.")]
+    [SerializeField] private MicLevelDotsTMP micLevelDots;
     [SerializeField] private Recorder voiceRecorder;
     [SerializeField] private AudioSource[] headphoneAudioSources;
     [SerializeField] private float defaultHeadphonesVolume = 1f;
@@ -56,11 +63,20 @@ public class VoiceAudioSettingsUI : MonoBehaviour
     private AudioTargetMode currentMode = AudioTargetMode.Microphone;
     private bool isSyncingUI;
 
+    public static string GetSavedMicrophoneName()
+    {
+        string saved = PlayerPrefs.GetString(PrefMicKey, SystemDefaultMicLabel);
+        return string.IsNullOrWhiteSpace(saved) ? SystemDefaultMicLabel : saved;
+    }
+
+    public static bool GetSavedMicrophoneEnabled()
+    {
+        return PlayerPrefs.GetInt(PrefMicEnabledKey, 1) == 1;
+    }
+
     private void Awake()
     {
-        if (voiceRecorder == null)
-            voiceRecorder = FindObjectOfType<Recorder>();
-
+        ResolveLinkedComponents();
         LoadSavedSettings();
         EnsureDropdownsExist();
         KeepDropdownsEnabled();
@@ -73,6 +89,7 @@ public class VoiceAudioSettingsUI : MonoBehaviour
 
     private void OnEnable()
     {
+        ResolveLinkedComponents();
         LoadSavedSettings();
         EnsureDropdownsExist();
         KeepDropdownsEnabled();
@@ -85,6 +102,31 @@ public class VoiceAudioSettingsUI : MonoBehaviour
         ApplyHeadphonesEnabledState();
         RebuildMicrophoneDropdown();
         RebuildHeadphonesDropdown();
+    }
+
+    private void ResolveLinkedComponents()
+    {
+        if (voiceRecorder == null)
+            voiceRecorder = FindObjectOfType<Recorder>();
+
+        if (voiceChatManager == null)
+            voiceChatManager = GetComponent<VoiceChatManager>() ?? FindObjectOfType<VoiceChatManager>();
+
+        if (micLevelDots == null)
+            micLevelDots = GetComponent<MicLevelDotsTMP>() ?? FindObjectOfType<MicLevelDotsTMP>();
+    }
+
+    private void NotifyConnectedMicSystems(string deviceName, bool isEnabled)
+    {
+        ResolveLinkedComponents();
+
+        if (voiceChatManager != null)
+            voiceChatManager.ApplyVoiceState(deviceName, isEnabled);
+
+        if (micLevelDots != null)
+            micLevelDots.ApplySavedMicrophoneState(deviceName, isEnabled);
+
+        OnMicrophoneSelectionChanged?.Invoke(deviceName, isEnabled);
     }
 
     private void LoadSavedSettings()
@@ -269,6 +311,7 @@ public class VoiceAudioSettingsUI : MonoBehaviour
         PlayerPrefs.Save();
 
         ApplyMicrophoneEnabledState();
+        NotifyConnectedMicSystems(GetSavedMicrophoneName(), microphoneEnabled);
     }
 
     public void SetDefaultHeadphonesEnabled(bool enabled)
@@ -333,7 +376,7 @@ public class VoiceAudioSettingsUI : MonoBehaviour
                 micOptions.Add(mic);
         }
 
-        string savedMic = PlayerPrefs.GetString(PrefMicKey, SystemDefaultMicLabel);
+        string savedMic = GetSavedMicrophoneName();
         int selectedIndex = micOptions.IndexOf(savedMic);
         if (selectedIndex < 0) selectedIndex = 0;
 
@@ -408,5 +451,7 @@ public class VoiceAudioSettingsUI : MonoBehaviour
             if (microphoneEnabled)
                 voiceRecorder.RestartRecording();
         }
+
+        NotifyConnectedMicSystems(deviceName, microphoneEnabled);
     }
 }

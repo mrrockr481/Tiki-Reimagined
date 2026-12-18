@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Photon.Pun;
@@ -6,23 +5,10 @@ using Photon.Realtime;
 
 public class PhotonRoomManager : MonoBehaviourPunCallbacks
 {
-    [Serializable]
-    public struct AuthParameterEntry
-    {
-        public string key;
-        public string value;
-    }
-
-    [Header("Custom Authentication")]
-    [SerializeField] private bool useCustomAuthentication = true;
-    [SerializeField] private string authUserId = "";
-    [SerializeField] private string authTokenParamName = "token";
-    [SerializeField] private string authTokenValue = "";
-    [SerializeField] private AuthParameterEntry[] extraAuthParameters;
-
     [Header("Room Settings")]
     [SerializeField] private string roomName = "MainRoom";
     [SerializeField] private byte maxPlayers = 10;
+    [SerializeField] private bool autoJoinRoomOnMaster = false;
     [SerializeField] private bool offlineModeForSoloTest = false;
     [SerializeField] private bool autoConnectOnStart = false;
 
@@ -33,6 +19,15 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
     [SerializeField] private Transform[] spawnPoints;
 
     private bool spawnedInRoom;
+    private bool pendingRoomJoin;
+    private string pendingRoomOverride = "";
+    private string linkedPlayFabId = "";
+
+    private void Awake()
+    {
+        PhotonNetwork.AutomaticallySyncScene = true;
+        ApplySavedAccount();
+    }
 
     private void Start()
     {
@@ -40,58 +35,37 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
             ConnectToPhoton();
     }
 
-    public void AuthenticateWithPlayFab(string playFabId, string photonToken, bool connectNow = true)
+    public void AuthenticateWithPlayFab(string playFabId, string photonToken = "", bool connectNow = false)
     {
-        useCustomAuthentication = true;
-        authUserId = playFabId ?? "";
-        authTokenValue = photonToken ?? "";
+        if (!string.IsNullOrWhiteSpace(playFabId))
+        {
+            linkedPlayFabId = playFabId.Trim();
+            PlayerAccountStorage.LinkPlayFabAccountId(linkedPlayFabId);
+        }
 
-        BuildAuthValues();
+        ApplySavedAccount();
 
         if (connectNow)
             ConnectToPhoton();
     }
 
-    private void BuildAuthValues()
+    private void ApplySavedAccount()
     {
-        if (!useCustomAuthentication)
-        {
-            PhotonNetwork.AuthValues = null;
-            return;
-        }
+        SavedPlayerAccount account = PlayerAccountStorage.LoadOrCreateAccount();
+        string userId = !string.IsNullOrWhiteSpace(linkedPlayFabId) ? linkedPlayFabId : account.accountId;
 
-        string userId = string.IsNullOrWhiteSpace(authUserId)
-            ? SystemInfo.deviceUniqueIdentifier
-            : authUserId.Trim();
-
-        AuthenticationValues auth = new AuthenticationValues(userId)
+        PhotonNetwork.NickName = account.displayName;
+        PhotonNetwork.AuthValues = new AuthenticationValues(userId)
         {
-            AuthType = CustomAuthenticationType.Custom
+            AuthType = CustomAuthenticationType.None
         };
-
-        auth.AddAuthParameter("username", userId);
-
-        if (!string.IsNullOrEmpty(authTokenValue) && !string.IsNullOrEmpty(authTokenParamName))
-        {
-            auth.AddAuthParameter(authTokenParamName, authTokenValue);
-        }
-
-        if (extraAuthParameters != null)
-        {
-            for (int i = 0; i < extraAuthParameters.Length; i++)
-            {
-                var p = extraAuthParameters[i];
-                if (!string.IsNullOrEmpty(p.key))
-                    auth.AddAuthParameter(p.key, p.value ?? "");
-            }
-        }
-
-        PhotonNetwork.AuthValues = auth;
     }
 
     public void ConnectToPhoton()
     {
         spawnedInRoom = false;
+        ApplySavedAccount();
+        PhotonNetwork.AutomaticallySyncScene = true;
 
         if (offlineModeForSoloTest)
         {
@@ -101,22 +75,38 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
         }
 
         PhotonNetwork.OfflineMode = false;
-        PhotonNetwork.AutomaticallySyncScene = true;
 
-        BuildAuthValues();
+        if (PhotonNetwork.IsConnectedAndReady && PhotonNetwork.Server == ServerConnection.MasterServer && !PhotonNetwork.InRoom)
+        {
+            JoinOrCreateConfiguredRoom();
+            return;
+        }
 
         if (!PhotonNetwork.IsConnected)
         {
             PhotonNetwork.ConnectUsingSettings();
         }
-        else if (!PhotonNetwork.InRoom)
-        {
-            JoinOrCreateConfiguredRoom();
-        }
     }
 
-    private void JoinOrCreateConfiguredRoom()
+    public void JoinOrCreateConfiguredRoom(string overrideRoomName = "")
     {
+        if (PhotonNetwork.InRoom)
+            return;
+
+        if (!PhotonNetwork.OfflineMode && (!PhotonNetwork.IsConnectedAndReady || PhotonNetwork.Server != ServerConnection.MasterServer))
+        {
+            pendingRoomJoin = true;
+            pendingRoomOverride = overrideRoomName ?? "";
+            return;
+        }
+
+        pendingRoomJoin = false;
+        string targetRoom = !string.IsNullOrWhiteSpace(overrideRoomName) ? overrideRoomName.Trim() : roomName;
+        if (string.IsNullOrWhiteSpace(targetRoom))
+            targetRoom = "Party_DefaultParty";
+        if (!string.IsNullOrWhiteSpace(overrideRoomName))
+            pendingRoomOverride = "";
+
         RoomOptions options = new RoomOptions
         {
             MaxPlayers = maxPlayers,
@@ -124,16 +114,26 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
             IsOpen = true
         };
 
-        PhotonNetwork.JoinOrCreateRoom(roomName, options, TypedLobby.Default);
+        PhotonNetwork.JoinOrCreateRoom(targetRoom, options, TypedLobby.Default);
     }
 
     public override void OnConnectedToMaster()
     {
-        JoinOrCreateConfiguredRoom();
+        ApplySavedAccount();
+
+        if (pendingRoomJoin || autoJoinRoomOnMaster)
+        {
+            string overrideName = pendingRoomOverride;
+            pendingRoomOverride = "";
+            JoinOrCreateConfiguredRoom(overrideName);
+        }
     }
 
     public override void OnJoinedRoom()
     {
+        pendingRoomJoin = false;
+        ApplySavedAccount();
+
         if (!autoSpawnPlayerOnJoin || spawnedInRoom || string.IsNullOrEmpty(playerPrefabResourceName))
             return;
 
@@ -144,7 +144,7 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
         if (spawnPoints != null && spawnPoints.Length > 0)
         {
             int idx = (PhotonNetwork.LocalPlayer.ActorNumber - 1) % spawnPoints.Length;
-            if (spawnPoints[idx] != null)
+            if (idx >= 0 && spawnPoints[idx] != null)
             {
                 pos = spawnPoints[idx].position;
                 rot = spawnPoints[idx].rotation;
@@ -154,18 +154,9 @@ public class PhotonRoomManager : MonoBehaviourPunCallbacks
         PhotonNetwork.Instantiate(playerPrefabResourceName, pos, rot);
     }
 
-    public override void OnCustomAuthenticationResponse(Dictionary<string, object> data)
-    {
-        // Optional response data from custom auth server
-    }
-
-    public override void OnCustomAuthenticationFailed(string debugMessage)
-    {
-        Debug.LogError($"Photon Custom Authentication failed: {debugMessage}");
-    }
-
     public override void OnDisconnected(DisconnectCause cause)
     {
         spawnedInRoom = false;
+        pendingRoomJoin = false;
     }
 }

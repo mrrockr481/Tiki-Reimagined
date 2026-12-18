@@ -14,14 +14,14 @@ public class PlayFabManager : MonoBehaviour
     [SerializeField] private string equippedUserDataKey = "EquippedCosmetics";
 
     [Header("409 Conflict Recovery")]
-    [Tooltip("Optional custom ID override. Leave empty to use device ID.")]
+    [Tooltip("Optional custom ID override. Leave empty to use saved account/device ID.")]
     [SerializeField] private string customIdOverride = "";
     [Tooltip("If true and a 409 conflict occurs, retries with a unique suffix so testing does not get blocked.")]
     [SerializeField] private bool fallbackToUniqueIdOnConflict = true;
 
     [Header("Photon Auth Link")]
     [SerializeField] private PhotonRoomManager photonRoomManager;
-    [SerializeField] private bool connectPhotonAfterToken = true;
+    [SerializeField] private bool connectPhotonAfterToken = false;
 
     [Header("Default Cosmetics")]
     [SerializeField] private string[] defaultEquippedCosmetics;
@@ -46,6 +46,7 @@ public class PlayFabManager : MonoBehaviour
             return;
         }
         Instance = this;
+        DontDestroyOnLoad(gameObject);
 
         if (photonRoomManager == null)
             photonRoomManager = FindObjectOfType<PhotonRoomManager>();
@@ -72,6 +73,8 @@ public class PlayFabManager : MonoBehaviour
 
     public void LoginWithDeviceId()
     {
+        SavedPlayerAccount savedAccount = PlayerAccountStorage.LoadOrCreateAccount();
+
         if (string.IsNullOrEmpty(PlayFabSettings.staticSettings.TitleId))
         {
             Debug.LogWarning("PlayFab TitleId is not set.");
@@ -84,7 +87,9 @@ public class PlayFabManager : MonoBehaviour
 
         activeCustomId = !string.IsNullOrWhiteSpace(customIdOverride)
             ? customIdOverride.Trim()
-            : SystemInfo.deviceUniqueIdentifier;
+            : (!string.IsNullOrWhiteSpace(savedAccount.accountId)
+                ? savedAccount.accountId
+                : SystemInfo.deviceUniqueIdentifier);
 
         SendLoginRequest(activeCustomId, createAccount: true);
     }
@@ -127,6 +132,9 @@ public class PlayFabManager : MonoBehaviour
         PlayFabId = result.PlayFabId;
         IsLoggedIn = true;
 
+        if (!string.IsNullOrWhiteSpace(PlayFabId))
+            PlayerAccountStorage.LinkPlayFabAccountId(PlayFabId);
+
         LoadEquippedCosmetics();
         RequestPhotonAuthenticationToken();
     }
@@ -148,9 +156,7 @@ public class PlayFabManager : MonoBehaviour
         PhotonToken = result.PhotonCustomAuthenticationToken;
 
         if (photonRoomManager != null)
-        {
             photonRoomManager.AuthenticateWithPlayFab(PlayFabId, PhotonToken, connectPhotonAfterToken);
-        }
     }
 
     public void LoadEquippedCosmetics()

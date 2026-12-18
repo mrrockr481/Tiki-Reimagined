@@ -49,6 +49,9 @@ MonoBehaviour:
   - RPC_ApplySwap
   - RPC_SetAnimatorController
   - RPC_LaunchPrivateParty
+  - TakeDamage
+  - RPC_SetDestination
+  - RPC_TriggerLungeAnim
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 0

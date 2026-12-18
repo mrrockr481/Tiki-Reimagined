@@ -1,130 +1,203 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
+[DisallowMultipleComponent]
 public class Leg : MonoBehaviour
 {
-    // Self-explanatory variable names
-    private LegController legController;
+    [Header("Animation Rigging IK Targets")]
+    [Tooltip("Existing hip/shoulder bone or origin where this leg starts.")]
+    [SerializeField] private Transform legRoot;
+    [Tooltip("Existing IK Target transform used by TwoBoneIKConstraint / Rig.")]
+    [SerializeField] private Transform footTarget;
+    [Tooltip("Optional existing IK Hint (pole) transform. Left untouched unless assigned.")]
+    [SerializeField] private Transform hintTarget;
 
-    [SerializeField] private Transform bodyTransform;
-    [SerializeField] private Transform rayOrigin;
-    public GameObject ikTarget;
+    [Header("Closest Floor Raycast")]
+    [Tooltip("How far down to search for the closest floor.")]
+    [SerializeField] private float maxFloorSearchDistance = 25f;
+    [Tooltip("Vertical offset added above the floor hit point.")]
+    [SerializeField] private float floorSurfaceOffsetY = 0f;
+    [Tooltip("Floor layers to raycast against. Leave at Nothing (0) to hit all non-self layers.")]
+    [SerializeField] private LayerMask floorLayerMask = 0;
 
-    [SerializeField] private AnimationCurve speedCurve;
-    [SerializeField] private AnimationCurve heightCurve;
+    [Header("Procedural Stepping")]
+    [Tooltip("Horizontal drift before this leg steps to a new floor spot.")]
+    [SerializeField] private float stepTriggerDistance = 0.75f;
+    [Tooltip("Speed of each step cycle.")]
+    [SerializeField] private float stepSpeed = 10f;
+    [Tooltip("Arc lift height mid-step.")]
+    [SerializeField] private float stepArcHeight = 0.35f;
+    [Tooltip("Max reach distance from legRoot.")]
+    [SerializeField] private float maxReachFromRoot = 6.5f;
+    [Tooltip("Snap straight to floor if farther than this from legRoot.")]
+    [SerializeField] private float maxTetherDriftBeforeSnap = 4.5f;
 
-    private float tipMaxHeight = 0.2f;
-    private float tipAnimationTime = 0.15f;
-    private float tipAnimationFrameTime = 1 / 60.0f;
+    [Header("Debug")]
+    [SerializeField] private bool drawDebugRays = true;
 
-    private float ikOffset = 1.0f;
-    private float tipMoveDist = 0.55f;
-    private float maxRayDist = 7.0f;
-    private float tipPassOver = 0.55f / 2.0f;
+    private Vector3 currentFootWorldPos;
+    private Vector3 stepStartPos;
+    private Vector3 stepTargetPos;
+    private float stepProgress = 1f;
+    private bool isStepping;
+    private bool initialized;
 
-    public Vector3 TipPos { get; private set; }
-    public Vector3 TipUpDir { get; private set; }
-    public Vector3 RaycastTipPos { get; private set; }
-    public Vector3 RaycastTipNormal { get; private set; }
-
-    public bool Animating { get; private set; } = false;
-    public bool Movable { get; set; } = false;
-    public float TipDistance { get; private set; }
+    public Vector3 CurrentFootWorldPos => currentFootWorldPos;
+    public bool IsStepping => isStepping;
 
     private void Awake()
     {
-        legController = GetComponentInParent<LegController>();
-
-        transform.parent = bodyTransform;
-        rayOrigin.parent = bodyTransform;
-        TipPos = ikTarget.transform.position;
+        if (legRoot == null)
+            legRoot = transform;
     }
 
     private void Start()
     {
-        UpdateIKTargetTransform();
+        InitializeOnFloor();
     }
 
-    private void Update()
+    public void InitializeOnFloor()
     {
-        RaycastHit hit;
-
-        // Calculate the tip target position
-        if (Physics.Raycast(rayOrigin.position, bodyTransform.up.normalized * -1, out hit, maxRayDist))
-        {
-            RaycastTipPos = hit.point;
-            RaycastTipNormal = hit.normal;
-        }
-        // else
-        // {
-        //     TipPos = RaycastTipPos = rayOrigin.position + bodyTransform.up.normalized * -1 * maxRayDist;
-        //     UpdateIKTargetTransform();
-        //     return;
-        // }
-
-        TipDistance = (RaycastTipPos - TipPos).magnitude;
-
-        // If the distance gets too far, animate and move the tip to new position
-        if (!Animating && (TipDistance > tipMoveDist && Movable))
-        {
-            StartCoroutine(AnimateLeg());
-        }
+        Vector3 rootPos = legRoot != null ? legRoot.position : transform.position;
+        Vector3 fallback = rootPos + Vector3.down * Mathf.Min(2f, maxFloorSearchDistance);
+        Vector3 floorPt = FindClosestFloorPoint(rootPos, fallback);
+        currentFootWorldPos = ClampToReach(rootPos, floorPt);
+        stepStartPos = currentFootWorldPos;
+        stepTargetPos = currentFootWorldPos;
+        stepProgress = 1f;
+        isStepping = false;
+        initialized = true;
+        ApplyFootTarget(currentFootWorldPos);
     }
 
-    private IEnumerator AnimateLeg()
+    public Vector3 FindClosestFloorPoint(Vector3 fromPos, Vector3 fallbackPos)
     {
-        Animating = true;
+        float dist = Mathf.Max(0.2f, maxFloorSearchDistance);
+        int mask = floorLayerMask.value == 0 ? ~0 : floorLayerMask.value;
+        Vector3 rayOrigin = fromPos + Vector3.up * 1.0f;
+        float rayLen = dist + 1.0f;
 
-        float timer = 0.0f;
-        float animTime;
-
-        Vector3 startingTipPos = TipPos;
-        Vector3 tipDirVec = RaycastTipPos - TipPos;
-        tipDirVec += tipDirVec.normalized * tipPassOver;
-
-        Vector3 right = Vector3.Cross(bodyTransform.up, tipDirVec.normalized).normalized;
-        TipUpDir = Vector3.Cross(tipDirVec.normalized, right);
-
-        while (timer < tipAnimationTime + tipAnimationFrameTime)
+        RaycastHit[] hits = Physics.RaycastAll(rayOrigin, Vector3.down, rayLen, mask, QueryTriggerInteraction.Ignore);
+        if (hits != null && hits.Length > 0)
         {
-            animTime = speedCurve.Evaluate(timer / tipAnimationTime);
+            float closestDist = float.MaxValue;
+            Vector3 bestPoint = fallbackPos;
+            bool found = false;
 
-            // If the target is keep moving, apply acceleration to correct the end point
-            float tipAcceleration = Mathf.Max((RaycastTipPos - startingTipPos).magnitude / tipDirVec.magnitude, 1.0f);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Transform hitTr = hits[i].transform;
+                if (hitTr == null) continue;
+                if (hitTr == transform || hitTr.IsChildOf(transform.root)) continue;
+                if (footTarget != null && (hitTr == footTarget || hitTr.IsChildOf(footTarget))) continue;
+                if (hintTarget != null && (hitTr == hintTarget || hitTr.IsChildOf(hintTarget))) continue;
 
-            TipPos = startingTipPos + tipDirVec * tipAcceleration * animTime; // Forward direction of tip vector
-            TipPos += TipUpDir * heightCurve.Evaluate(animTime) * tipMaxHeight; // Upward direction of tip vector
+                if (hits[i].distance < closestDist)
+                {
+                    closestDist = hits[i].distance;
+                    bestPoint = hits[i].point + Vector3.up * floorSurfaceOffsetY;
+                    found = true;
+                }
+            }
 
-            UpdateIKTargetTransform();
-
-            timer += tipAnimationFrameTime;
-
-            yield return new WaitForSeconds(tipAnimationFrameTime);
+            if (found)
+                return bestPoint;
         }
 
-        Animating = false;
+        return fallbackPos;
     }
 
-    private void UpdateIKTargetTransform()
+    public void TickLeg(Vector3 idealGroundAnchor, bool canStartNewStep)
     {
-        // Update leg ik target transform depend on tip information
-        ikTarget.transform.position = TipPos + bodyTransform.up.normalized * ikOffset;
-        ikTarget.transform.rotation = Quaternion.LookRotation(TipPos - ikTarget.transform.position) * Quaternion.Euler(90, 0, 0);
+        if (!initialized)
+            InitializeOnFloor();
+
+        Vector3 rootPos = legRoot != null ? legRoot.position : transform.position;
+        Vector3 desiredFloorPos = FindClosestFloorPoint(idealGroundAnchor, idealGroundAnchor);
+        desiredFloorPos = ClampToReach(rootPos, desiredFloorPos);
+
+        if (drawDebugRays)
+        {
+            Debug.DrawLine(rootPos, desiredFloorPos, isStepping ? Color.yellow : Color.green);
+        }
+
+        float driftFromRoot = Vector3.Distance(rootPos, currentFootWorldPos);
+        if (driftFromRoot > maxTetherDriftBeforeSnap)
+        {
+            currentFootWorldPos = desiredFloorPos;
+            stepStartPos = desiredFloorPos;
+            stepTargetPos = desiredFloorPos;
+            stepProgress = 1f;
+            isStepping = false;
+            ApplyFootTarget(currentFootWorldPos);
+            return;
+        }
+
+        float horizontalError = Vector3.Distance(
+            new Vector3(currentFootWorldPos.x, 0f, currentFootWorldPos.z),
+            new Vector3(desiredFloorPos.x, 0f, desiredFloorPos.z)
+        );
+
+        float verticalFloorError = Mathf.Abs(currentFootWorldPos.y - desiredFloorPos.y);
+
+        if (!isStepping && canStartNewStep && (horizontalError >= stepTriggerDistance || verticalFloorError > 0.35f))
+        {
+            stepStartPos = currentFootWorldPos;
+            stepTargetPos = desiredFloorPos;
+            stepProgress = 0f;
+            isStepping = true;
+        }
+
+        if (isStepping)
+        {
+            stepTargetPos = ClampToReach(rootPos, FindClosestFloorPoint(stepTargetPos, desiredFloorPos));
+
+            stepProgress += Time.deltaTime * Mathf.Max(0.5f, stepSpeed);
+            float t = Mathf.Clamp01(stepProgress);
+            float smoothT = t * t * (3f - 2f * t);
+
+            Vector3 flatPos = Vector3.Lerp(
+                new Vector3(stepStartPos.x, 0f, stepStartPos.z),
+                new Vector3(stepTargetPos.x, 0f, stepTargetPos.z),
+                smoothT
+            );
+            float baseY = Mathf.Lerp(stepStartPos.y, stepTargetPos.y, smoothT);
+            float arcY = Mathf.Sin(t * Mathf.PI) * stepArcHeight;
+
+            currentFootWorldPos = new Vector3(flatPos.x, baseY + arcY, flatPos.z);
+
+            if (t >= 1f)
+            {
+                currentFootWorldPos = stepTargetPos;
+                isStepping = false;
+            }
+        }
+        else
+        {
+            Vector3 plantedFloor = FindClosestFloorPoint(currentFootWorldPos, currentFootWorldPos);
+            currentFootWorldPos = ClampToReach(rootPos, plantedFloor);
+        }
+
+        ApplyFootTarget(currentFootWorldPos);
     }
 
-    private void OnDrawGizmos()
+    private Vector3 ClampToReach(Vector3 rootPos, Vector3 targetPos)
     {
-        Gizmos.color = Color.magenta;
-        Gizmos.DrawSphere(RaycastTipPos, 0.1f);
+        if (maxReachFromRoot <= 0.05f)
+            return targetPos;
 
-        Gizmos.color = Color.blue;
-        Gizmos.DrawSphere(TipPos, 0.1f);
+        Vector3 offset = targetPos - rootPos;
+        if (offset.magnitude > maxReachFromRoot)
+        {
+            return rootPos + offset.normalized * maxReachFromRoot;
+        }
+        return targetPos;
+    }
 
-        Gizmos.color = Color.red;
-        Gizmos.DrawLine(TipPos, RaycastTipPos);
-
-        Gizmos.color = Color.yellow;
-        Gizmos.DrawSphere(ikTarget.transform.position, 0.1f);
+    private void ApplyFootTarget(Vector3 worldPos)
+    {
+        if (footTarget != null)
+        {
+            footTarget.position = worldPos;
+        }
     }
 }

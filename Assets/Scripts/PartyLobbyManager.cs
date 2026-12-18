@@ -5,7 +5,7 @@ using UnityEngine.UI;
 using TMPro;
 using Photon.Pun;
 using Photon.Realtime;
-using ExitGames.Client.Photon;
+using Hashtable = ExitGames.Client.Photon.Hashtable;
 
 [Serializable]
 public class LobbyFriendListSave
@@ -463,6 +463,22 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         }
     }
 
+    private T FindByNameContains<T>(Transform root, params string[] keywords) where T : Component
+    {
+        if (root == null || keywords == null) return null;
+        T[] comps = root.GetComponentsInChildren<T>(true);
+        for (int i = 0; i < comps.Length; i++)
+        {
+            string n = comps[i].gameObject.name.ToLowerInvariant();
+            for (int k = 0; k < keywords.Length; k++)
+            {
+                if (!string.IsNullOrEmpty(keywords[k]) && n.Contains(keywords[k]))
+                    return comps[i];
+            }
+        }
+        return null;
+    }
+
     private Transform FindContainerByNameContains(Transform root, params string[] keywords)
     {
         Transform[] all = root.GetComponentsInChildren<Transform>(true);
@@ -659,8 +675,8 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         GameObject handleArea = new GameObject("HandleArea", typeof(RectTransform));
         handleArea.transform.SetParent(go.transform, false);
         RectTransform haRt = handleArea.GetComponent<RectTransform>();
-        haRt.anchorMin = Vector2.zero;
-        haRt.anchorMax = Vector2.one;
+        haRt.anchorMin = new Vector2(0f, 0.3f);
+        haRt.anchorMax = new Vector2(1f, 0.7f);
         haRt.offsetMin = Vector2.zero;
         haRt.offsetMax = Vector2.zero;
 
@@ -725,15 +741,70 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         rt.anchoredPosition = pos;
         go.GetComponent<Image>().color = refBgColor;
 
-        TMP_Text cap = MakeStyledText(go.transform, "Label", "GameScene", refFontSize);
-        cap.alignment = TextAlignmentOptions.Left;
-        cap.rectTransform.anchorMin = Vector2.zero;
-        cap.rectTransform.anchorMax = Vector2.one;
-        cap.rectTransform.offsetMin = new Vector2(8f, 2f);
-        cap.rectTransform.offsetMax = new Vector2(-18f, -2f);
+        TMP_Text caption = MakeStyledText(go.transform, "Label", availableGameplayScenes != null && availableGameplayScenes.Length > 0 ? availableGameplayScenes[0] : "GameScene", refFontSize);
+        caption.alignment = TextAlignmentOptions.Left;
+        caption.rectTransform.anchorMin = Vector2.zero;
+        caption.rectTransform.anchorMax = Vector2.one;
+        caption.rectTransform.offsetMin = new Vector2(8f, 2f);
+        caption.rectTransform.offsetMax = new Vector2(-22f, -2f);
+
+        GameObject templateGo = new GameObject("Template", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
+        templateGo.transform.SetParent(go.transform, false);
+        RectTransform tplRt = templateGo.GetComponent<RectTransform>();
+        tplRt.anchorMin = new Vector2(0f, 0f);
+        tplRt.anchorMax = new Vector2(1f, 0f);
+        tplRt.pivot = new Vector2(0.5f, 1f);
+        tplRt.anchoredPosition = new Vector2(0f, -2f);
+        tplRt.sizeDelta = new Vector2(0f, 90f);
+        templateGo.GetComponent<Image>().color = refBgColor;
+
+        GameObject viewportGo = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(Mask));
+        viewportGo.transform.SetParent(templateGo.transform, false);
+        RectTransform vpRt = viewportGo.GetComponent<RectTransform>();
+        vpRt.anchorMin = Vector2.zero;
+        vpRt.anchorMax = Vector2.one;
+        vpRt.sizeDelta = Vector2.zero;
+        viewportGo.GetComponent<Image>().color = Color.white;
+        viewportGo.GetComponent<Mask>().showMaskGraphic = false;
+
+        GameObject contentGo = new GameObject("Content", typeof(RectTransform));
+        contentGo.transform.SetParent(viewportGo.transform, false);
+        RectTransform cRt = contentGo.GetComponent<RectTransform>();
+        cRt.anchorMin = new Vector2(0f, 1f);
+        cRt.anchorMax = new Vector2(1f, 1f);
+        cRt.pivot = new Vector2(0.5f, 1f);
+        cRt.sizeDelta = new Vector2(0f, 24f);
+
+        GameObject itemGo = new GameObject("Item", typeof(RectTransform), typeof(Toggle));
+        itemGo.transform.SetParent(contentGo.transform, false);
+        RectTransform itRt = itemGo.GetComponent<RectTransform>();
+        itRt.anchorMin = new Vector2(0f, 0.5f);
+        itRt.anchorMax = new Vector2(1f, 0.5f);
+        itRt.sizeDelta = new Vector2(0f, 24f);
+
+        TMP_Text itemText = MakeStyledText(itemGo.transform, "Item Label", "GameScene", refFontSize);
+        itemText.alignment = TextAlignmentOptions.Left;
+        itemText.rectTransform.anchorMin = Vector2.zero;
+        itemText.rectTransform.anchorMax = Vector2.one;
+        itemText.rectTransform.offsetMin = new Vector2(10f, 2f);
+        itemText.rectTransform.offsetMax = new Vector2(-10f, -2f);
+
+        Toggle itemToggle = itemGo.GetComponent<Toggle>();
+        itemToggle.targetGraphic = itemGo.AddComponent<Image>();
+        itemToggle.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.01f);
+
+        ScrollRect sr = templateGo.GetComponent<ScrollRect>();
+        sr.content = cRt;
+        sr.viewport = vpRt;
+        sr.horizontal = false;
+        sr.vertical = true;
 
         TMP_Dropdown dd = go.GetComponent<TMP_Dropdown>();
-        dd.captionText = cap;
+        dd.captionText = caption;
+        dd.itemText = itemText;
+        dd.template = tplRt;
+        templateGo.SetActive(false);
+
         return dd;
     }
 
@@ -744,58 +815,44 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         RectTransform rt = go.GetComponent<RectTransform>();
         rt.sizeDelta = new Vector2(w, h);
         rt.anchoredPosition = pos;
-
-        Image img = go.GetComponent<Image>();
-        img.color = refAccentColor;
+        go.GetComponent<Image>().color = refAccentColor;
 
         TMP_Text txt = MakeStyledText(go.transform, "Text", label, refFontSize);
         txt.rectTransform.anchorMin = Vector2.zero;
         txt.rectTransform.anchorMax = Vector2.one;
-        txt.rectTransform.offsetMin = Vector2.zero;
-        txt.rectTransform.offsetMax = Vector2.zero;
+        txt.rectTransform.offsetMin = new Vector2(4f, 2f);
+        txt.rectTransform.offsetMax = new Vector2(-4f, -2f);
 
-        Button b = go.GetComponent<Button>();
-        b.targetGraphic = img;
-        return b;
-    }
-
-    private T FindByNameContains<T>(Transform root, params string[] keywords) where T : Component
-    {
-        T[] all = root.GetComponentsInChildren<T>(true);
-        for (int i = 0; i < all.Length; i++)
-        {
-            string lower = all[i].gameObject.name.ToLowerInvariant();
-            for (int k = 0; k < keywords.Length; k++)
-            {
-                if (lower.Contains(keywords[k]))
-                    return all[i];
-            }
-        }
-        return null;
+        return go.GetComponent<Button>();
     }
 
     private void ConfigureControls()
     {
-        if (maxPlayersSlider != null)
-        {
-            maxPlayersSlider.wholeNumbers = true;
-            if (maxPlayersSlider.maxValue <= maxPlayersSlider.minValue)
-            {
-                maxPlayersSlider.minValue = 2f;
-                maxPlayersSlider.maxValue = 16f;
-            }
-            maxPlayersSlider.value = Mathf.Clamp(maxPlayersSlider.value, maxPlayersSlider.minValue, maxPlayersSlider.maxValue);
-            maxPlayersSlider.onValueChanged.RemoveListener(OnMaxPlayersSliderChanged);
-            maxPlayersSlider.onValueChanged.AddListener(OnMaxPlayersSliderChanged);
-            UpdateMaxPlayersLabel(Mathf.RoundToInt(maxPlayersSlider.value));
-        }
-
-        if (sceneDropdown != null && availableGameplayScenes != null && availableGameplayScenes.Length > 0)
+        if (sceneDropdown != null)
         {
             sceneDropdown.ClearOptions();
-            sceneDropdown.AddOptions(new List<string>(availableGameplayScenes));
-            sceneDropdown.value = Mathf.Clamp(sceneDropdown.value, 0, availableGameplayScenes.Length - 1);
+            List<string> opts = new List<string>();
+            if (availableGameplayScenes != null && availableGameplayScenes.Length > 0)
+            {
+                foreach (string s in availableGameplayScenes)
+                {
+                    if (!string.IsNullOrWhiteSpace(s))
+                        opts.Add(s.Trim());
+                }
+            }
+            if (opts.Count == 0)
+                opts.Add("GameScene");
+
+            sceneDropdown.AddOptions(opts);
+            sceneDropdown.value = 0;
             sceneDropdown.RefreshShownValue();
+        }
+
+        if (maxPlayersSlider != null)
+        {
+            maxPlayersSlider.onValueChanged.RemoveListener(HandleMaxPlayersChanged);
+            maxPlayersSlider.onValueChanged.AddListener(HandleMaxPlayersChanged);
+            HandleMaxPlayersChanged(maxPlayersSlider.value);
         }
 
         if (createPartyButton != null)
@@ -806,32 +863,32 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
 
         if (startPartyButton != null)
         {
-            startPartyButton.onClick.RemoveListener(StartPartyForEveryone);
-            startPartyButton.onClick.AddListener(StartPartyForEveryone);
+            startPartyButton.onClick.RemoveListener(StartParty);
+            startPartyButton.onClick.AddListener(StartParty);
         }
 
         if (refreshLobbiesButton != null)
         {
-            refreshLobbiesButton.onClick.RemoveListener(RefreshLobbyList);
-            refreshLobbiesButton.onClick.AddListener(RefreshLobbyList);
+            refreshLobbiesButton.onClick.RemoveListener(RefreshLobbies);
+            refreshLobbiesButton.onClick.AddListener(RefreshLobbies);
         }
 
         if (addFriendButton != null)
         {
-            addFriendButton.onClick.RemoveListener(OnClickAddFriend);
-            addFriendButton.onClick.AddListener(OnClickAddFriend);
+            addFriendButton.onClick.RemoveListener(AddFriendFromInput);
+            addFriendButton.onClick.AddListener(AddFriendFromInput);
         }
 
         if (joinByPartyNumberButton != null)
         {
-            joinByPartyNumberButton.onClick.RemoveListener(JoinPartyByNumberInput);
-            joinByPartyNumberButton.onClick.AddListener(JoinPartyByNumberInput);
+            joinByPartyNumberButton.onClick.RemoveListener(JoinByPartyNumberFromInput);
+            joinByPartyNumberButton.onClick.AddListener(JoinByPartyNumberFromInput);
         }
 
         if (confirmJoinPasswordButton != null)
         {
-            confirmJoinPasswordButton.onClick.RemoveListener(ConfirmModalPasswordJoin);
-            confirmJoinPasswordButton.onClick.AddListener(ConfirmModalPasswordJoin);
+            confirmJoinPasswordButton.onClick.RemoveListener(ConfirmPasswordJoin);
+            confirmJoinPasswordButton.onClick.AddListener(ConfirmPasswordJoin);
         }
 
         if (cancelJoinPasswordButton != null)
@@ -844,139 +901,294 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
             joinPasswordModal.SetActive(false);
     }
 
-    public void OnClickAddFriend()
+    private void HandleMaxPlayersChanged(float value)
     {
-        string raw = addFriendInput != null ? addFriendInput.text : "";
-        AddFriend(raw);
+        if (maxPlayersValueText != null)
+            maxPlayersValueText.text = $"Max Players: {Mathf.RoundToInt(value)}";
     }
 
-    public bool AddFriend(string friendName)
+    public void RefreshLobbies()
     {
-        string cleaned = string.IsNullOrWhiteSpace(friendName) ? "" : friendName.Trim();
-        if (string.IsNullOrEmpty(cleaned))
+        if (!PhotonNetwork.IsConnectedAndReady)
         {
-            SetStatus("Enter a friend's name first.");
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(PhotonNetwork.NickName) &&
-            string.Equals(cleaned, PhotonNetwork.NickName, StringComparison.OrdinalIgnoreCase))
-        {
-            SetStatus("You cannot add yourself.");
-            return false;
-        }
-
-        for (int i = 0; i < savedFriends.Count; i++)
-        {
-            if (string.Equals(savedFriends[i], cleaned, StringComparison.OrdinalIgnoreCase))
-            {
-                SetStatus($"{cleaned} is already in your friends list.");
-                return false;
-            }
-        }
-
-        savedFriends.Add(cleaned);
-        SaveFriendsList();
-
-        if (addFriendInput != null)
-            addFriendInput.text = "";
-
-        RebuildFriendsListUI();
-        SetStatus($"Added {cleaned} to friends.");
-        return true;
-    }
-
-    public void RemoveFriend(string friendName)
-    {
-        for (int i = savedFriends.Count - 1; i >= 0; i--)
-        {
-            if (string.Equals(savedFriends[i], friendName, StringComparison.OrdinalIgnoreCase))
-                savedFriends.RemoveAt(i);
-        }
-
-        SaveFriendsList();
-        RebuildFriendsListUI();
-        SetStatus($"Removed {friendName}.");
-    }
-
-    public void InviteOrJoinFriend(string friendName)
-    {
-        if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
-        {
-            object partyNumObj = null;
-            if (PhotonNetwork.CurrentRoom.CustomProperties != null)
-                PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(PropPartyNumber, out partyNumObj);
-
-            string pNum = partyNumObj != null ? partyNumObj.ToString() : PhotonNetwork.CurrentRoom.Name;
-            SetStatus($"Invited {friendName} to Party #{pNum}.");
+            SetStatus("Connecting / waiting for Photon...");
             return;
         }
+
+        if (!PhotonNetwork.InLobby && !PhotonNetwork.InRoom)
+            PhotonNetwork.JoinLobby();
+
+        RebuildLobbyListUI();
+        SetStatus("Lobbies refreshed.");
+    }
+
+    public void CreateParty()
+    {
+        if (!PhotonNetwork.IsConnectedAndReady)
+        {
+            SetStatus("Not connected to Photon Master Server yet.");
+            return;
+        }
+
+        SavedPlayerAccount account = PlayerAccountStorage.LoadOrCreateAccount();
+        PhotonNetwork.NickName = account.displayName;
+        PhotonNetwork.AutomaticallySyncScene = true;
+
+        string rawName = partyNameInput != null && !string.IsNullOrWhiteSpace(partyNameInput.text)
+            ? partyNameInput.text.Trim()
+            : $"{account.displayName}'s Party";
+
+        string pass = passwordInput != null ? passwordInput.text.Trim() : "";
+        byte maxPl = maxPlayersSlider != null ? (byte)Mathf.Clamp(Mathf.RoundToInt(maxPlayersSlider.value), 2, 16) : (byte)8;
+        bool voiceOn = allowVoiceToggle == null || allowVoiceToggle.isOn;
+        bool isPrivate = hideFromPublicListToggle != null && hideFromPublicListToggle.isOn;
+        string targetScene = GetSelectedGameplayScene();
+        string partyNumber = UnityEngine.Random.Range(100000, 999999).ToString();
+
+        string roomId = $"Party_{partyNumber}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
+
+        Hashtable customProps = new Hashtable
+        {
+            { PropPartyName, rawName },
+            { PropPartyNumber, partyNumber },
+            { PropPassword, pass },
+            { PropVoiceEnabled, voiceOn },
+            { PropTargetScene, targetScene },
+            { PropPrivateRoomName, roomId },
+            { PropStarted, false }
+        };
+
+        RoomOptions options = new RoomOptions
+        {
+            MaxPlayers = maxPl,
+            IsOpen = true,
+            IsVisible = !isPrivate,
+            CustomRoomProperties = customProps,
+            CustomRoomPropertiesForLobby = new[]
+            {
+                PropPartyName,
+                PropPartyNumber,
+                PropPassword,
+                PropVoiceEnabled,
+                PropTargetScene,
+                PropStarted
+            }
+        };
+
+        isStartingParty = false;
+        isInCreatedPartyState = true;
+        SetStatus($"Creating party '{rawName}' (#{partyNumber})...");
+        PhotonNetwork.CreateRoom(roomId, options, TypedLobby.Default);
+    }
+
+    public void StartParty()
+    {
+        if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
+        {
+            SetStatus("Join or create a party room first.");
+            return;
+        }
+
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            SetStatus("Only the party leader can start the match.");
+            return;
+        }
+
+        string sceneToLoad = GetSelectedGameplayScene();
+        if (PhotonNetwork.CurrentRoom.CustomProperties != null &&
+            PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(PropTargetScene, out object sceneObj) &&
+            sceneObj is string roomScene && !string.IsNullOrWhiteSpace(roomScene))
+        {
+            sceneToLoad = roomScene.Trim();
+        }
+
+        isStartingParty = true;
+        PhotonNetwork.AutomaticallySyncScene = true;
+        PhotonNetwork.CurrentRoom.IsOpen = false;
+        PhotonNetwork.CurrentRoom.IsVisible = false;
+
+        Hashtable props = new Hashtable
+        {
+            { PropStarted, true },
+            { PropTargetScene, sceneToLoad }
+        };
+        PhotonNetwork.CurrentRoom.SetCustomProperties(props);
+
+        RefreshStartButtonState();
+        SetStatus($"Starting '{sceneToLoad}' for all party members...");
+        PhotonNetwork.LoadLevel(sceneToLoad);
+    }
+
+    private string GetSelectedGameplayScene()
+    {
+        if (sceneDropdown != null && sceneDropdown.options != null && sceneDropdown.options.Count > 0)
+        {
+            int idx = Mathf.Clamp(sceneDropdown.value, 0, sceneDropdown.options.Count - 1);
+            string chosen = sceneDropdown.options[idx].text;
+            if (!string.IsNullOrWhiteSpace(chosen))
+                return chosen.Trim();
+        }
+
+        if (availableGameplayScenes != null && availableGameplayScenes.Length > 0 && !string.IsNullOrWhiteSpace(availableGameplayScenes[0]))
+            return availableGameplayScenes[0].Trim();
+
+        return "GameScene";
+    }
+
+    public void JoinByPartyNumberFromInput()
+    {
+        if (joinByPartyNumberInput == null) return;
+        JoinPartyByNumber(joinByPartyNumberInput.text.Trim());
+    }
+
+    public void JoinPartyByNumber(string partyNumber)
+    {
+        if (string.IsNullOrWhiteSpace(partyNumber)) return;
+        string cleanNum = partyNumber.Trim().TrimStart('#');
 
         for (int i = 0; i < cachedRoomList.Count; i++)
         {
             RoomInfo info = cachedRoomList[i];
-            string pName = GetPropString(info, PropPartyName, "");
-            if (pName.IndexOf(friendName, StringComparison.OrdinalIgnoreCase) >= 0)
+            if (info.CustomProperties != null &&
+                info.CustomProperties.TryGetValue(PropPartyNumber, out object numObj) &&
+                numObj != null &&
+                numObj.ToString().Equals(cleanNum, StringComparison.OrdinalIgnoreCase))
             {
-                RequestJoinLobbyRoom(info);
+                TryJoinRoomInfo(info);
                 return;
             }
         }
 
-        if (joinByPartyNumberInput != null && !string.IsNullOrWhiteSpace(joinByPartyNumberInput.text))
-        {
-            JoinPartyByNumberInput();
-            return;
-        }
-
-        SetStatus($"Create a party to invite {friendName}, or enter their party #.");
+        SetStatus($"No active party found with #{cleanNum}.");
     }
 
-    public void JoinPartyByNumberInput()
+    private void TryJoinRoomInfo(RoomInfo info)
     {
-        string raw = joinByPartyNumberInput != null ? joinByPartyNumberInput.text.Trim() : "";
-        if (string.IsNullOrEmpty(raw))
-        {
-            SetStatus("Enter a party number first.");
-            return;
-        }
-
-        if (int.TryParse(raw, out int targetNumber))
-        {
-            for (int i = 0; i < cachedRoomList.Count; i++)
-            {
-                RoomInfo info = cachedRoomList[i];
-                if (GetPropInt(info, PropPartyNumber, -1) == targetNumber)
-                {
-                    RequestJoinLobbyRoom(info);
-                    return;
-                }
-            }
-        }
+        if (info == null) return;
 
         if (!PhotonNetwork.IsConnectedAndReady)
         {
-            SetStatus("Not ready to join room.");
+            SetStatus("Not connected yet.");
             return;
         }
 
-        SetStatus($"Joining '{raw}'...");
-        PhotonNetwork.JoinRoom(raw);
+        if (info.PlayerCount >= info.MaxPlayers)
+        {
+            SetStatus("Party is full.");
+            return;
+        }
+
+        string requiredPass = "";
+        if (info.CustomProperties != null && info.CustomProperties.TryGetValue(PropPassword, out object passObj) && passObj != null)
+            requiredPass = passObj.ToString();
+
+        if (!string.IsNullOrEmpty(requiredPass))
+        {
+            pendingJoinRoomName = info.Name;
+            if (joinPasswordModal != null)
+            {
+                if (joinModalTitleText != null)
+                    joinModalTitleText.text = $"Enter Password ({GetRoomPartyName(info)})";
+                if (joinModalPasswordInput != null)
+                    joinModalPasswordInput.text = "";
+                joinPasswordModal.SetActive(true);
+            }
+            return;
+        }
+
+        PhotonNetwork.AutomaticallySyncScene = true;
+        SetStatus($"Joining {GetRoomPartyName(info)}...");
+        PhotonNetwork.JoinRoom(info.Name);
+    }
+
+    private void ConfirmPasswordJoin()
+    {
+        string entered = joinModalPasswordInput != null ? joinModalPasswordInput.text.Trim() : "";
+        string targetRoom = pendingJoinRoomName;
+        ClosePasswordModal();
+
+        if (string.IsNullOrEmpty(targetRoom)) return;
+
+        for (int i = 0; i < cachedRoomList.Count; i++)
+        {
+            RoomInfo info = cachedRoomList[i];
+            if (info.Name == targetRoom)
+            {
+                string requiredPass = "";
+                if (info.CustomProperties != null && info.CustomProperties.TryGetValue(PropPassword, out object passObj) && passObj != null)
+                    requiredPass = passObj.ToString();
+
+                if (!string.Equals(entered, requiredPass, StringComparison.Ordinal))
+                {
+                    SetStatus("Incorrect party password.");
+                    return;
+                }
+                break;
+            }
+        }
+
+        PhotonNetwork.AutomaticallySyncScene = true;
+        SetStatus("Joining protected party...");
+        PhotonNetwork.JoinRoom(targetRoom);
+    }
+
+    private void ClosePasswordModal()
+    {
+        pendingJoinRoomName = "";
+        if (joinPasswordModal != null)
+            joinPasswordModal.SetActive(false);
+    }
+
+    public void AddFriendFromInput()
+    {
+        if (addFriendInput == null) return;
+        string name = addFriendInput.text.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        if (!savedFriends.Contains(name))
+        {
+            savedFriends.Add(name);
+            SaveFriendsList();
+            RebuildFriendsListUI();
+        }
+
+        addFriendInput.text = "";
+        SetStatus($"Added friend: {name}");
+    }
+
+    public void RemoveFriend(string friendName)
+    {
+        if (string.IsNullOrWhiteSpace(friendName)) return;
+        if (savedFriends.Remove(friendName))
+        {
+            SaveFriendsList();
+            RebuildFriendsListUI();
+        }
     }
 
     private void LoadFriendsList()
     {
         savedFriends.Clear();
         string json = PlayerPrefs.GetString(PrefFriendsKey, "");
-        if (string.IsNullOrWhiteSpace(json)) return;
-
-        LobbyFriendListSave data = JsonUtility.FromJson<LobbyFriendListSave>(json);
-        if (data != null && data.friends != null)
+        if (!string.IsNullOrWhiteSpace(json))
         {
-            for (int i = 0; i < data.friends.Count; i++)
+            try
             {
-                if (!string.IsNullOrWhiteSpace(data.friends[i]) && !savedFriends.Contains(data.friends[i]))
-                    savedFriends.Add(data.friends[i]);
+                LobbyFriendListSave data = JsonUtility.FromJson<LobbyFriendListSave>(json);
+                if (data != null && data.friends != null)
+                {
+                    for (int i = 0; i < data.friends.Count; i++)
+                    {
+                        string f = data.friends[i]?.Trim();
+                        if (!string.IsNullOrEmpty(f) && !savedFriends.Contains(f))
+                            savedFriends.Add(f);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed saved list
             }
         }
     }
@@ -997,355 +1209,34 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         }
         spawnedFriendRows.Clear();
 
-        if (friendsListContent == null || friendRowTemplate == null) return;
+        if (friendsListContent == null || friendRowTemplate == null)
+            return;
 
         for (int i = 0; i < savedFriends.Count; i++)
         {
-            string friend = savedFriends[i];
+            string friendName = savedFriends[i];
             GameObject row = Instantiate(friendRowTemplate, friendsListContent);
             row.SetActive(true);
             spawnedFriendRows.Add(row);
 
-            TMP_Text label = row.GetComponentInChildren<TMP_Text>(true);
-            if (label != null)
-                label.text = friend;
+            TMP_Text lbl = row.GetComponentInChildren<TMP_Text>(true);
+            if (lbl != null)
+                lbl.text = friendName;
 
-            Button[] buttons = row.GetComponentsInChildren<Button>(true);
-            if (buttons.Length > 0)
+            Button[] btns = row.GetComponentsInChildren<Button>(true);
+            if (btns.Length > 0 && btns[0] != null)
             {
-                buttons[0].onClick.RemoveAllListeners();
-                buttons[0].onClick.AddListener(() => InviteOrJoinFriend(friend));
+                string captured = friendName;
+                btns[0].onClick.RemoveAllListeners();
+                btns[0].onClick.AddListener(() => SetStatus($"Party #{GetCurrentPartyNumber()}: invite {captured}"));
             }
-            if (buttons.Length > 1)
+            if (btns.Length > 1 && btns[1] != null)
             {
-                buttons[1].onClick.RemoveAllListeners();
-                buttons[1].onClick.AddListener(() => RemoveFriend(friend));
-            }
-        }
-    }
-
-    private void ApplyPartyCreatedState(bool createdActive)
-    {
-        isInCreatedPartyState = createdActive;
-
-        if (disableOnCreateObjects != null)
-        {
-            for (int i = 0; i < disableOnCreateObjects.Length; i++)
-            {
-                if (disableOnCreateObjects[i] != null)
-                    disableOnCreateObjects[i].SetActive(!createdActive);
+                string captured = friendName;
+                btns[1].onClick.RemoveAllListeners();
+                btns[1].onClick.AddListener(() => RemoveFriend(captured));
             }
         }
-
-        if (enableOnCreateObjects != null)
-        {
-            for (int i = 0; i < enableOnCreateObjects.Length; i++)
-            {
-                if (enableOnCreateObjects[i] != null)
-                    enableOnCreateObjects[i].SetActive(createdActive);
-            }
-        }
-
-        if (createPartyButton != null)
-            createPartyButton.interactable = !createdActive;
-    }
-
-    private void OnMaxPlayersSliderChanged(float value)
-    {
-        UpdateMaxPlayersLabel(Mathf.RoundToInt(value));
-    }
-
-    private void UpdateMaxPlayersLabel(int maxPlayers)
-    {
-        if (maxPlayersValueText != null)
-            maxPlayersValueText.text = $"Max Players: {maxPlayers}";
-    }
-
-    private string GetSelectedTargetScene()
-    {
-        if (availableGameplayScenes == null || availableGameplayScenes.Length == 0)
-            return "GameScene";
-
-        if (sceneDropdown != null)
-        {
-            int idx = Mathf.Clamp(sceneDropdown.value, 0, availableGameplayScenes.Length - 1);
-            return availableGameplayScenes[idx];
-        }
-
-        return availableGameplayScenes[0];
-    }
-
-    public void RefreshLobbyList()
-    {
-        if (!PhotonNetwork.IsConnected)
-        {
-            SetStatus("Not connected to Photon.");
-            return;
-        }
-
-        if (!PhotonNetwork.InLobby)
-            PhotonNetwork.JoinLobby();
-
-        RebuildLobbyListUI();
-        RebuildFriendsListUI();
-        SetStatus("Lobbies and friends refreshed.");
-    }
-
-    public void CreateParty()
-    {
-        if (!PhotonNetwork.IsConnectedAndReady)
-        {
-            SetStatus("Wait until connected to Photon before creating a party.");
-            return;
-        }
-
-        string partyTitle = (partyNameInput != null && !string.IsNullOrWhiteSpace(partyNameInput.text))
-            ? partyNameInput.text.Trim()
-            : $"{(string.IsNullOrWhiteSpace(PhotonNetwork.NickName) ? "Player" : PhotonNetwork.NickName)}'s Party";
-
-        string partyPassword = passwordInput != null ? passwordInput.text : "";
-        int maxPlayers = maxPlayersSlider != null ? Mathf.RoundToInt(maxPlayersSlider.value) : 8;
-        bool voiceEnabled = allowVoiceToggle == null || allowVoiceToggle.isOn;
-        bool hideFromList = hideFromPublicListToggle != null && hideFromPublicListToggle.isOn;
-        string targetScene = GetSelectedTargetScene();
-
-        int partyNumber = UnityEngine.Random.Range(100000, 999999);
-        string privateRoomId = $"PRIV_{partyNumber}_{Guid.NewGuid().ToString("N").Substring(0, 8)}";
-        string lobbyRoomId = $"PARTY_{partyNumber}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
-
-        Hashtable props = new Hashtable
-        {
-            { PropPartyName, partyTitle },
-            { PropPartyNumber, partyNumber },
-            { PropPassword, partyPassword },
-            { PropVoiceEnabled, voiceEnabled },
-            { PropTargetScene, targetScene },
-            { PropPrivateRoomName, privateRoomId },
-            { PropStarted, false }
-        };
-
-        RoomOptions options = new RoomOptions
-        {
-            MaxPlayers = (byte)Mathf.Clamp(maxPlayers, 2, 16),
-            IsOpen = true,
-            IsVisible = !hideFromList,
-            CustomRoomProperties = props,
-            CustomRoomPropertiesForLobby = new[]
-            {
-                PropPartyName,
-                PropPartyNumber,
-                PropPassword,
-                PropVoiceEnabled,
-                PropTargetScene,
-                PropPrivateRoomName,
-                PropStarted
-            }
-        };
-
-        isStartingParty = false;
-        ApplyPartyCreatedState(true);
-        SetStatus($"Creating party #{partyNumber}...");
-        PhotonNetwork.CreateRoom(lobbyRoomId, options, TypedLobby.Default);
-    }
-
-    public void StartPartyForEveryone()
-    {
-        if (!PhotonNetwork.InRoom || !PhotonNetwork.IsMasterClient)
-        {
-            SetStatus("Only the party host can start the party.");
-            return;
-        }
-
-        if (isStartingParty) return;
-        isStartingParty = true;
-
-        Hashtable currentProps = PhotonNetwork.CurrentRoom.CustomProperties;
-        string targetScene = currentProps != null && currentProps.ContainsKey(PropTargetScene)
-            ? Convert.ToString(currentProps[PropTargetScene])
-            : GetSelectedTargetScene();
-
-        string privateRoomName = currentProps != null && currentProps.ContainsKey(PropPrivateRoomName)
-            ? Convert.ToString(currentProps[PropPrivateRoomName])
-            : $"PRIV_{UnityEngine.Random.Range(100000, 999999)}";
-
-        int maxPlayers = PhotonNetwork.CurrentRoom.MaxPlayers;
-        bool voiceEnabled = currentProps != null && currentProps.ContainsKey(PropVoiceEnabled) && Convert.ToBoolean(currentProps[PropVoiceEnabled]);
-        int partyNumber = currentProps != null && currentProps.ContainsKey(PropPartyNumber) ? Convert.ToInt32(currentProps[PropPartyNumber]) : 0;
-        string partyTitle = currentProps != null && currentProps.ContainsKey(PropPartyName) ? Convert.ToString(currentProps[PropPartyName]) : "Party";
-
-        PhotonNetwork.CurrentRoom.IsOpen = false;
-        PhotonNetwork.CurrentRoom.IsVisible = false;
-
-        Hashtable updateProps = new Hashtable
-        {
-            { PropStarted, true },
-            { PropPrivateRoomName, privateRoomName },
-            { PropTargetScene, targetScene }
-        };
-        PhotonNetwork.CurrentRoom.SetCustomProperties(updateProps);
-
-        photonView.RPC(nameof(RPC_LaunchPrivateParty), RpcTarget.AllBuffered, privateRoomName, targetScene, maxPlayers, voiceEnabled, partyNumber, partyTitle);
-    }
-
-    [PunRPC]
-    private void RPC_LaunchPrivateParty(string privateRoomName, string targetScene, int maxPlayers, bool voiceEnabled, int partyNumber, string partyTitle)
-    {
-        SetStatus($"Starting party #{partyNumber} -> Private Room...");
-
-        PlayerPrefs.SetInt("Party_VoiceEnabled", voiceEnabled ? 1 : 0);
-        PlayerPrefs.SetInt("Party_Number", partyNumber);
-        PlayerPrefs.SetString("Party_Name", partyTitle);
-        PlayerPrefs.Save();
-
-        StartCoroutine(TransitionToPrivateRoomAndScene(privateRoomName, targetScene, maxPlayers, voiceEnabled, partyNumber, partyTitle));
-    }
-
-    private System.Collections.IEnumerator TransitionToPrivateRoomAndScene(
-        string privateRoomName,
-        string targetScene,
-        int maxPlayers,
-        bool voiceEnabled,
-        int partyNumber,
-        string partyTitle)
-    {
-        if (PhotonNetwork.InRoom)
-        {
-            PhotonNetwork.LeaveRoom();
-            while (PhotonNetwork.InRoom)
-                yield return null;
-        }
-
-        while (!PhotonNetwork.IsConnectedAndReady)
-            yield return null;
-
-        Hashtable privateProps = new Hashtable
-        {
-            { PropPartyName, partyTitle },
-            { PropPartyNumber, partyNumber },
-            { PropVoiceEnabled, voiceEnabled },
-            { PropTargetScene, targetScene },
-            { PropStarted, true }
-        };
-
-        RoomOptions privateOptions = new RoomOptions
-        {
-            MaxPlayers = (byte)Mathf.Clamp(maxPlayers, 2, 16),
-            IsOpen = false,
-            IsVisible = false,
-            CustomRoomProperties = privateProps
-        };
-
-        PhotonNetwork.JoinOrCreateRoom(privateRoomName, privateOptions, TypedLobby.Default);
-
-        while (!PhotonNetwork.InRoom)
-            yield return null;
-
-        if (!string.IsNullOrWhiteSpace(targetScene))
-        {
-            if (PhotonNetwork.IsMasterClient)
-                PhotonNetwork.LoadLevel(targetScene);
-            else if (!PhotonNetwork.AutomaticallySyncScene)
-                UnityEngine.SceneManagement.SceneManager.LoadScene(targetScene);
-        }
-    }
-
-    private void RequestJoinLobbyRoom(RoomInfo info)
-    {
-        if (info == null) return;
-
-        bool started = info.CustomProperties != null && info.CustomProperties.ContainsKey(PropStarted) && Convert.ToBoolean(info.CustomProperties[PropStarted]);
-        if (started)
-        {
-            SetStatus("That party has already started.");
-            return;
-        }
-
-        string requiredPassword = (info.CustomProperties != null && info.CustomProperties.ContainsKey(PropPassword))
-            ? Convert.ToString(info.CustomProperties[PropPassword])
-            : "";
-
-        if (!string.IsNullOrEmpty(requiredPassword))
-        {
-            pendingJoinRoomName = info.Name;
-            string pName = GetPropString(info, PropPartyName, info.Name);
-            int pNum = GetPropInt(info, PropPartyNumber, 0);
-
-            if (joinPasswordModal != null)
-            {
-                joinPasswordModal.SetActive(true);
-                if (joinModalTitleText != null)
-                    joinModalTitleText.text = $"Password for {pName} (#{pNum})";
-                if (joinModalPasswordInput != null)
-                    joinModalPasswordInput.text = "";
-                return;
-            }
-        }
-
-        JoinRoomDirect(info.Name);
-    }
-
-    private void ConfirmModalPasswordJoin()
-    {
-        if (string.IsNullOrEmpty(pendingJoinRoomName)) return;
-
-        RoomInfo targetInfo = cachedRoomList.Find(r => r.Name == pendingJoinRoomName);
-        string requiredPassword = (targetInfo != null && targetInfo.CustomProperties != null && targetInfo.CustomProperties.ContainsKey(PropPassword))
-            ? Convert.ToString(targetInfo.CustomProperties[PropPassword])
-            : "";
-
-        string entered = joinModalPasswordInput != null ? joinModalPasswordInput.text : "";
-        if (!string.IsNullOrEmpty(requiredPassword) && entered != requiredPassword)
-        {
-            SetStatus("Incorrect party password.");
-            return;
-        }
-
-        string roomToJoin = pendingJoinRoomName;
-        ClosePasswordModal();
-        JoinRoomDirect(roomToJoin);
-    }
-
-    private void ClosePasswordModal()
-    {
-        pendingJoinRoomName = "";
-        if (joinPasswordModal != null)
-            joinPasswordModal.SetActive(false);
-    }
-
-    private void JoinRoomDirect(string roomName)
-    {
-        if (!PhotonNetwork.IsConnectedAndReady)
-        {
-            SetStatus("Not ready to join room.");
-            return;
-        }
-
-        SetStatus("Joining party...");
-        PhotonNetwork.JoinRoom(roomName);
-    }
-
-    public override void OnRoomListUpdate(List<RoomInfo> roomList)
-    {
-        for (int i = 0; i < roomList.Count; i++)
-        {
-            RoomInfo info = roomList[i];
-            int existingIndex = cachedRoomList.FindIndex(r => r.Name == info.Name);
-
-            if (info.RemovedFromList || !info.IsVisible || !info.IsOpen)
-            {
-                if (existingIndex >= 0)
-                    cachedRoomList.RemoveAt(existingIndex);
-            }
-            else
-            {
-                if (existingIndex >= 0)
-                    cachedRoomList[existingIndex] = info;
-                else
-                    cachedRoomList.Add(info);
-            }
-        }
-
-        RebuildLobbyListUI();
     }
 
     private void RebuildLobbyListUI()
@@ -1357,87 +1248,154 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
         }
         spawnedRows.Clear();
 
-        if (lobbyListContent == null || lobbyRowTemplate == null) return;
+        if (lobbyListContent == null || lobbyRowTemplate == null)
+            return;
 
         for (int i = 0; i < cachedRoomList.Count; i++)
         {
             RoomInfo info = cachedRoomList[i];
-            int partyNum = GetPropInt(info, PropPartyNumber, 0);
-            if (partyNum == 0) continue;
+            if (info == null || info.RemovedFromList || !info.IsVisible)
+                continue;
 
             GameObject row = Instantiate(lobbyRowTemplate, lobbyListContent);
             row.SetActive(true);
             spawnedRows.Add(row);
 
-            string pName = GetPropString(info, PropPartyName, $"Party #{partyNum}");
-            string pass = GetPropString(info, PropPassword, "");
-            bool isLocked = !string.IsNullOrEmpty(pass);
+            string pName = GetRoomPartyName(info);
+            string pNum = GetRoomPartyNumber(info);
+            string pScene = GetRoomTargetScene(info);
+            bool locked = HasRoomPassword(info);
 
-            TMP_Text[] texts = row.GetComponentsInChildren<TMP_Text>(true);
-            if (texts.Length > 0)
-            {
-                texts[0].text = $"{pName} | #{partyNum} | {info.PlayerCount}/{info.MaxPlayers} | {(isLocked ? "Locked" : "Open")}";
-            }
+            TMP_Text txt = row.GetComponentInChildren<TMP_Text>(true);
+            if (txt != null)
+                txt.text = $"{pName} | #{pNum} | {pScene} | {info.PlayerCount}/{info.MaxPlayers}{(locked ? " [Lock]" : "")}";
 
-            Button rowJoinBtn = row.GetComponentInChildren<Button>(true);
-            if (rowJoinBtn != null)
+            Button joinBtn = row.GetComponentInChildren<Button>(true);
+            if (joinBtn != null)
             {
                 RoomInfo captured = info;
-                rowJoinBtn.interactable = info.PlayerCount < info.MaxPlayers;
-                rowJoinBtn.onClick.RemoveAllListeners();
-                rowJoinBtn.onClick.AddListener(() => RequestJoinLobbyRoom(captured));
+                joinBtn.interactable = info.IsOpen && info.PlayerCount < info.MaxPlayers;
+                joinBtn.onClick.RemoveAllListeners();
+                joinBtn.onClick.AddListener(() => TryJoinRoomInfo(captured));
             }
         }
     }
 
+    public override void OnRoomListUpdate(List<RoomInfo> roomList)
+    {
+        if (roomList == null) return;
+
+        for (int i = 0; i < roomList.Count; i++)
+        {
+            RoomInfo updated = roomList[i];
+            int existingIndex = cachedRoomList.FindIndex(r => r.Name == updated.Name);
+
+            if (updated.RemovedFromList || !updated.IsVisible || !updated.IsOpen)
+            {
+                if (existingIndex >= 0)
+                    cachedRoomList.RemoveAt(existingIndex);
+            }
+            else
+            {
+                if (existingIndex >= 0)
+                    cachedRoomList[existingIndex] = updated;
+                else
+                    cachedRoomList.Add(updated);
+            }
+        }
+
+        RebuildLobbyListUI();
+    }
+
+    public override void OnJoinedLobby()
+    {
+        SetStatus($"In lobby as {PhotonNetwork.NickName}");
+        RebuildLobbyListUI();
+    }
+
+    public override void OnCreatedRoom()
+    {
+        isInCreatedPartyState = true;
+        SetStatus($"Party created! (#{GetCurrentPartyNumber()})");
+    }
+
     public override void OnJoinedRoom()
     {
+        isInCreatedPartyState = true;
         ApplyPartyCreatedState(true);
         RefreshStartButtonState();
         UpdateCurrentPartyDisplay();
-        SetStatus("Joined party.");
+        SetStatus($"Joined party #{GetCurrentPartyNumber()} ({PhotonNetwork.CurrentRoom?.PlayerCount}/{PhotonNetwork.CurrentRoom?.MaxPlayers})");
     }
 
     public override void OnLeftRoom()
     {
         isStartingParty = false;
+        isInCreatedPartyState = false;
         ApplyPartyCreatedState(false);
         RefreshStartButtonState();
         UpdateCurrentPartyDisplay();
+        SetStatus("Left party room.");
     }
 
     public override void OnPlayerEnteredRoom(Player newPlayer)
     {
+        RefreshStartButtonState();
         UpdateCurrentPartyDisplay();
+        SetStatus($"{newPlayer.NickName} joined the party.");
     }
 
     public override void OnPlayerLeftRoom(Player otherPlayer)
     {
         RefreshStartButtonState();
         UpdateCurrentPartyDisplay();
+        SetStatus($"{otherPlayer.NickName} left the party.");
     }
 
     public override void OnMasterClientSwitched(Player newMasterClient)
     {
         RefreshStartButtonState();
-    }
-
-    public override void OnJoinRoomFailed(short returnCode, string message)
-    {
-        SetStatus($"Could not join party: {message}");
+        UpdateCurrentPartyDisplay();
+        SetStatus($"Party leader is now {newMasterClient.NickName}.");
     }
 
     public override void OnCreateRoomFailed(short returnCode, string message)
     {
+        isInCreatedPartyState = false;
         ApplyPartyCreatedState(false);
-        SetStatus($"Could not create party: {message}");
+        SetStatus($"Create failed: {message}");
+    }
+
+    public override void OnJoinRoomFailed(short returnCode, string message)
+    {
+        SetStatus($"Join failed: {message}");
+    }
+
+    private void ApplyPartyCreatedState(bool inParty)
+    {
+        if (disableOnCreateObjects != null)
+        {
+            for (int i = 0; i < disableOnCreateObjects.Length; i++)
+            {
+                if (disableOnCreateObjects[i] != null)
+                    disableOnCreateObjects[i].SetActive(!inParty);
+            }
+        }
+
+        if (enableOnCreateObjects != null)
+        {
+            for (int i = 0; i < enableOnCreateObjects.Length; i++)
+            {
+                if (enableOnCreateObjects[i] != null)
+                    enableOnCreateObjects[i].SetActive(inParty);
+            }
+        }
     }
 
     private void RefreshStartButtonState()
     {
         if (startPartyButton == null) return;
-        bool canStart = PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient && !isStartingParty;
-        startPartyButton.interactable = canStart;
+        startPartyButton.interactable = PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient && !isStartingParty;
     }
 
     private void UpdateCurrentPartyDisplay()
@@ -1450,29 +1408,59 @@ public class PartyLobbyManager : MonoBehaviourPunCallbacks
             return;
         }
 
-        Hashtable props = PhotonNetwork.CurrentRoom.CustomProperties;
-        int pNum = (props != null && props.ContainsKey(PropPartyNumber)) ? Convert.ToInt32(props[PropPartyNumber]) : 0;
-        string pName = (props != null && props.ContainsKey(PropPartyName)) ? Convert.ToString(props[PropPartyName]) : PhotonNetwork.CurrentRoom.Name;
-        currentPartyInfoText.text = $"{pName}  |  Party #: {pNum}  ({PhotonNetwork.CurrentRoom.PlayerCount}/{PhotonNetwork.CurrentRoom.MaxPlayers})";
+        string pName = GetCurrentPartyName();
+        string pNum = GetCurrentPartyNumber();
+        currentPartyInfoText.text = $"{pName} | #{pNum} ({PhotonNetwork.CurrentRoom.PlayerCount}/{PhotonNetwork.CurrentRoom.MaxPlayers})";
+    }
+
+    private string GetCurrentPartyName()
+    {
+        if (PhotonNetwork.CurrentRoom?.CustomProperties != null &&
+            PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(PropPartyName, out object val) && val != null)
+            return val.ToString();
+        return PhotonNetwork.CurrentRoom != null ? PhotonNetwork.CurrentRoom.Name : "Party";
+    }
+
+    private string GetCurrentPartyNumber()
+    {
+        if (PhotonNetwork.CurrentRoom?.CustomProperties != null &&
+            PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(PropPartyNumber, out object val) && val != null)
+            return val.ToString();
+        return "000000";
+    }
+
+    private string GetRoomPartyName(RoomInfo info)
+    {
+        if (info?.CustomProperties != null && info.CustomProperties.TryGetValue(PropPartyName, out object val) && val != null)
+            return val.ToString();
+        return info != null ? info.Name : "Party";
+    }
+
+    private string GetRoomPartyNumber(RoomInfo info)
+    {
+        if (info?.CustomProperties != null && info.CustomProperties.TryGetValue(PropPartyNumber, out object val) && val != null)
+            return val.ToString();
+        return "000000";
+    }
+
+    private string GetRoomTargetScene(RoomInfo info)
+    {
+        if (info?.CustomProperties != null && info.CustomProperties.TryGetValue(PropTargetScene, out object val) && val != null && !string.IsNullOrWhiteSpace(val.ToString()))
+            return val.ToString();
+        return GetSelectedGameplayScene();
+    }
+
+    private bool HasRoomPassword(RoomInfo info)
+    {
+        if (info?.CustomProperties != null && info.CustomProperties.TryGetValue(PropPassword, out object val) && val != null)
+            return !string.IsNullOrEmpty(val.ToString());
+        return false;
     }
 
     private void SetStatus(string msg)
     {
         if (statusText != null)
             statusText.text = msg;
-    }
-
-    private string GetPropString(RoomInfo info, string key, string fallback)
-    {
-        if (info != null && info.CustomProperties != null && info.CustomProperties.ContainsKey(key) && info.CustomProperties[key] != null)
-            return Convert.ToString(info.CustomProperties[key]);
-        return fallback;
-    }
-
-    private int GetPropInt(RoomInfo info, string key, int fallback)
-    {
-        if (info != null && info.CustomProperties != null && info.CustomProperties.ContainsKey(key) && info.CustomProperties[key] != null)
-            return Convert.ToInt32(info.CustomProperties[key]);
-        return fallback;
+        Debug.Log($"[PartyLobbyManager] {msg}");
     }
 }
