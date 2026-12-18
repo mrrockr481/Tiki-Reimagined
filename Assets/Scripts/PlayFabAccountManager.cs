@@ -12,6 +12,7 @@ public class PlayFabAccountManager : MonoBehaviour
 {
     private const string PrefCustomIdKey = "PlayFab_DeviceCustomId";
     private const string PrefPlayFabIdKey = "PlayFab_SavedPlayFabId";
+    private const string PrefDisplayNameKey = "PlayerUI_DisplayName";
 
     public static PlayFabAccountManager Instance { get; private set; }
 
@@ -24,7 +25,7 @@ public class PlayFabAccountManager : MonoBehaviour
     [SerializeField] private string titleIdOverride = "";
     [SerializeField] private bool autoLoginOnStart = true;
     [SerializeField] private bool createAccountIfMissing = true;
-    [Tooltip("If PlayFab SDK or define is not active yet, still generate a local ID so the game does not block.")]
+    [Tooltip("If PlayFab SDK or define is not active yet, keep a saved local ID across runs.")]
     [SerializeField] private bool useLocalFallbackWhenSdkMissing = true;
 
     [Header("Optional UI")]
@@ -95,6 +96,15 @@ public class PlayFabAccountManager : MonoBehaviour
 
         if (string.IsNullOrWhiteSpace(PlayFabSettings.staticSettings.TitleId))
         {
+            string cachedId = PlayerPrefs.GetString(PrefPlayFabIdKey, "");
+            if (!string.IsNullOrWhiteSpace(cachedId))
+            {
+                PlayFabId = cachedId.Trim();
+                if (playFabIdText != null)
+                    playFabIdText.text = $"ID: {PlayFabId}";
+            }
+
+            ApplySavedName();
             SetStatus("PlayFab TitleId not set yet.");
             return;
         }
@@ -112,14 +122,26 @@ public class PlayFabAccountManager : MonoBehaviour
         if (useLocalFallbackWhenSdkMissing)
         {
             IsLoggedIn = false;
-            PlayFabId = "LOCAL_" + customId.Substring(0, Mathf.Min(8, customId.Length));
+            string savedPlayFabId = PlayerPrefs.GetString(PrefPlayFabIdKey, "");
+            if (!string.IsNullOrWhiteSpace(savedPlayFabId))
+            {
+                PlayFabId = savedPlayFabId.Trim();
+            }
+            else
+            {
+                string shortId = customId.Length >= 8 ? customId.Substring(0, 8) : customId;
+                PlayFabId = "LOCAL_" + shortId;
+                PlayerPrefs.SetString(PrefPlayFabIdKey, PlayFabId);
+                PlayerPrefs.Save();
+            }
+
             SessionTicket = "";
 
             if (playFabIdText != null)
                 playFabIdText.text = $"ID: {PlayFabId}";
 
             ApplySavedName();
-            SetStatus("Local mode (PlayFab SDK/define not active).");
+            SetStatus("Saved local mode (PlayFab SDK/define not active).");
             OnPlayFabLoggedIn?.Invoke(PlayFabId);
             OnPlayFabSessionReady?.Invoke(PlayFabId, SessionTicket);
         }
@@ -133,14 +155,18 @@ public class PlayFabAccountManager : MonoBehaviour
     public void SyncDisplayNameToPlayFab(string newDisplayName)
     {
         if (string.IsNullOrWhiteSpace(newDisplayName)) return;
-        PhotonNetwork.NickName = newDisplayName.Trim();
+
+        string cleanName = newDisplayName.Trim();
+        PlayerPrefs.SetString(PrefDisplayNameKey, cleanName);
+        PlayerPrefs.Save();
+        PhotonNetwork.NickName = cleanName;
 
 #if PLAYFAB_CLIENT_SDK || PLAYFAB || ENABLE_PLAYFABCLIENT_API
         if (!IsLoggedIn || !PlayFabClientAPI.IsClientLoggedIn()) return;
 
         var request = new UpdateUserTitleDisplayNameRequest
         {
-            DisplayName = newDisplayName.Trim()
+            DisplayName = cleanName
         };
 
         PlayFabClientAPI.UpdateUserTitleDisplayName(
@@ -153,7 +179,7 @@ public class PlayFabAccountManager : MonoBehaviour
 
     private void ApplySavedName()
     {
-        string savedName = PlayerPrefs.GetString("PlayerUI_DisplayName", "");
+        string savedName = PlayerPrefs.GetString(PrefDisplayNameKey, "");
         if (!string.IsNullOrWhiteSpace(savedName))
             PhotonNetwork.NickName = savedName.Trim();
     }
@@ -165,8 +191,11 @@ public class PlayFabAccountManager : MonoBehaviour
         PlayFabId = result.PlayFabId ?? "";
         SessionTicket = result.SessionTicket ?? "";
 
-        PlayerPrefs.SetString(PrefPlayFabIdKey, PlayFabId);
-        PlayerPrefs.Save();
+        if (!string.IsNullOrWhiteSpace(PlayFabId))
+        {
+            PlayerPrefs.SetString(PrefPlayFabIdKey, PlayFabId.Trim());
+            PlayerPrefs.Save();
+        }
 
         if (playFabIdText != null)
             playFabIdText.text = $"ID: {PlayFabId}";
@@ -174,7 +203,7 @@ public class PlayFabAccountManager : MonoBehaviour
         SetStatus("Logged into PlayFab.");
         ApplySavedName();
 
-        string savedName = PlayerPrefs.GetString("PlayerUI_DisplayName", "");
+        string savedName = PlayerPrefs.GetString(PrefDisplayNameKey, "");
         if (!string.IsNullOrWhiteSpace(savedName))
             SyncDisplayNameToPlayFab(savedName.Trim());
 
@@ -186,6 +215,16 @@ public class PlayFabAccountManager : MonoBehaviour
     {
         IsLoggedIn = false;
         SessionTicket = "";
+
+        string cachedId = PlayerPrefs.GetString(PrefPlayFabIdKey, "");
+        if (!string.IsNullOrWhiteSpace(cachedId))
+        {
+            PlayFabId = cachedId.Trim();
+            if (playFabIdText != null)
+                playFabIdText.text = $"ID: {PlayFabId}";
+        }
+
+        ApplySavedName();
         SetStatus($"PlayFab login failed: {error.ErrorMessage}");
     }
 #endif
